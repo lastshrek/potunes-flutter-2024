@@ -118,17 +118,29 @@ class _MiniPlayerState extends State<MiniPlayer> {
 
       final isFMMode = controller.isFMMode;
       final bottomMargin = widget.isAboveBottomBar ? 90.0 : 0.0;
+      // 横屏（车机）把播控收进左侧操作区，竖屏保持原有的整行宽度
+      final isLandscape =
+          MediaQuery.orientationOf(context) == Orientation.landscape;
 
-      return Container(
-        color: Colors.black,
-        padding: EdgeInsets.only(bottom: bottomMargin),
-        child: SafeArea(
-          top: false,
-          child: ValueListenableBuilder<Color>(
-            valueListenable: _backgroundColor,
-            builder: (context, backgroundColor, _) {
-              return _buildContent(controller, track, isFMMode, backgroundColor);
-            },
+      return Align(
+        alignment: Alignment.centerLeft,
+        child: ConstrainedBox(
+          constraints: BoxConstraints(
+            maxWidth: isLandscape ? 420.0 : double.infinity,
+          ),
+          child: Container(
+            color: Colors.black,
+            padding: EdgeInsets.only(bottom: bottomMargin),
+            child: SafeArea(
+              top: false,
+              child: ValueListenableBuilder<Color>(
+                valueListenable: _backgroundColor,
+                builder: (context, backgroundColor, _) {
+                  return _buildContent(
+                      controller, track, isFMMode, backgroundColor);
+                },
+              ),
+            ),
           ),
         ),
       );

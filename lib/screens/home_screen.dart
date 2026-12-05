@@ -1,5 +1,5 @@
 import 'package:flutter/material.dart';
-import 'package:salomon_bottom_bar/salomon_bottom_bar.dart';
+import '../widgets/home_tabs.dart';
 import 'package:get/get.dart';
 import '../controllers/navigation_controller.dart';
 import '../utils/dialog_utils.dart';
@@ -11,6 +11,7 @@ import '../widgets/mini_player.dart';
 import 'pages/login_page.dart';
 import '../services/user_service.dart';
 import '../controllers/app_controller.dart';
+import '../widgets/landscape_deck_shell.dart';
 
 class HomeScreen extends StatefulWidget {
   const HomeScreen({super.key});
@@ -59,49 +60,64 @@ class _HomeScreenState extends State<HomeScreen> {
     _selectTab(index);
   }
 
+  Widget _buildDrawer() {
+    return Drawer(
+      child: ListView(
+        padding: EdgeInsets.zero,
+        children: [
+          const DrawerHeader(
+            decoration: BoxDecoration(
+              color: Colors.black,
+            ),
+            child: Text(
+              '破破',
+              style: TextStyle(
+                color: Colors.white,
+                fontSize: 24,
+              ),
+            ),
+          ),
+          ListTile(
+            leading: const Icon(Icons.settings),
+            title: const Text('设置'),
+            onTap: () {
+              Navigator.pop(context);
+              Navigator.push(
+                context,
+                MaterialPageRoute(builder: (context) => const SettingsPage()),
+              );
+            },
+          ),
+          ListTile(
+            leading: const Icon(Icons.info),
+            title: const Text('关于'),
+            onTap: () {
+              Navigator.pop(context);
+            },
+          ),
+        ],
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final isLandscape =
         MediaQuery.orientationOf(context) == Orientation.landscape;
 
+    if (isLandscape) {
+      return LandscapeDeckShell(
+        pages: _pages,
+        navigationController: navigationController,
+        onTabTapped: _onTabTapped,
+        drawer: _buildDrawer(),
+      );
+    }
+
+    // 竖屏沿用原有布局
+
     return Scaffold(
-      drawer: Drawer(
-        child: ListView(
-          padding: EdgeInsets.zero,
-          children: [
-            const DrawerHeader(
-              decoration: BoxDecoration(
-                color: Colors.black,
-              ),
-              child: Text(
-                '破破',
-                style: TextStyle(
-                  color: Colors.white,
-                  fontSize: 24,
-                ),
-              ),
-            ),
-            ListTile(
-              leading: const Icon(Icons.settings),
-              title: const Text('设置'),
-              onTap: () {
-                Navigator.pop(context);
-                Navigator.push(
-                  context,
-                  MaterialPageRoute(builder: (context) => const SettingsPage()),
-                );
-              },
-            ),
-            ListTile(
-              leading: const Icon(Icons.info),
-              title: const Text('关于'),
-              onTap: () {
-                Navigator.pop(context);
-              },
-            ),
-          ],
-        ),
-      ),
+      drawer: _buildDrawer(),
       body: SafeArea(
         bottom: false,
         child: Column(
@@ -131,36 +147,11 @@ class _HomeScreenState extends State<HomeScreen> {
             ),
           ],
         ),
-        child: Obx(() => SalomonBottomBar(
+        child: Obx(() => HomeTabs(
               currentIndex: navigationController.currentPage,
               onTap: _onTabTapped,
-              selectedItemColor: Colors.white,
-              unselectedItemColor: Colors.white.withValues(alpha: 0.5),
-              selectedColorOpacity: 0.15,
-              margin: EdgeInsets.only(
-                bottom:
-                    MediaQuery.paddingOf(context).bottom + (isLandscape ? 6 : 12),
-                top: isLandscape ? 6 : 12,
-                left: 12,
-                right: 12,
-              ),
-              items: [
-                SalomonBottomBarItem(
-                  icon: const Icon(Icons.home_outlined),
-                  activeIcon: const Icon(Icons.home),
-                  title: const Text('Home'),
-                ),
-                SalomonBottomBarItem(
-                  icon: const Icon(Icons.trending_up_outlined),
-                  activeIcon: const Icon(Icons.trending_up),
-                  title: const Text('TopCharts'),
-                ),
-                SalomonBottomBarItem(
-                  icon: const Icon(Icons.library_music_outlined),
-                  activeIcon: const Icon(Icons.library_music),
-                  title: const Text('Library'),
-                ),
-              ],
+              margin: EdgeInsets.fromLTRB(
+                  12, 12, 12, MediaQuery.paddingOf(context).bottom + 12),
             )),
       ),
     );

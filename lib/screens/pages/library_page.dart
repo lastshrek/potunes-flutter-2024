@@ -15,7 +15,9 @@ import '../../widgets/common/cached_image.dart';
 import '../../screens/pages/playlist_detail_page.dart';
 
 class LibraryPage extends StatefulWidget {
-  const LibraryPage({super.key});
+  final bool showHeader;
+
+  const LibraryPage({super.key, this.showHeader = true});
 
   @override
   State<LibraryPage> createState() => _LibraryPageState();
@@ -367,7 +369,7 @@ class _LibraryPageState extends State<LibraryPage> {
         color: const Color(0xFFDA5597),
         child: CustomScrollView(
         slivers: [
-          const AppHeader(title: 'Library'),
+          if (widget.showHeader) const AppHeader(title: 'Library'),
 
           // 个人资料区域（包含 Favourites 和 Edit Profile）
           SliverToBoxAdapter(

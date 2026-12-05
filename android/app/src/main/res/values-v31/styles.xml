@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <style name="PlayerLaunchTheme" parent="PlayerWindowTheme">
+        <item name="android:windowSplashScreenBackground">#08080A</item>
+        <item name="android:windowSplashScreenAnimatedIcon">@drawable/player_splash_icon</item>
+    </style>
+</resources>

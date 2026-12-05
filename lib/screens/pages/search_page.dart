@@ -13,13 +13,17 @@ class SearchPage extends GetView<MusicSearchController> {
 
   @override
   Widget build(BuildContext context) {
+    final isLandscape =
+        MediaQuery.orientationOf(context) == Orientation.landscape;
     return Scaffold(
       backgroundColor: Colors.black,
+      // 横屏让键盘覆盖内容区，不挤压左侧搜索与播控
+      resizeToAvoidBottomInset: !isLandscape,
       body: SafeArea(
         bottom: false,
         child: Column(
           children: [
-            _buildSearchBar(),
+            _buildSearchBar(context),
             Expanded(child: _buildBody()),
             const MiniPlayer(isAboveBottomBar: false),
           ],
@@ -28,32 +32,40 @@ class SearchPage extends GetView<MusicSearchController> {
     );
   }
 
-  Widget _buildSearchBar() {
-    return Container(
-      padding: const EdgeInsets.only(left: 4, right: 16, top: 8, bottom: 8),
-      child: Row(
-        children: [
-          IconButton(
-            icon: const Icon(Icons.arrow_back, color: Colors.white),
-            onPressed: () => Get.back(),
-          ),
-          Expanded(
-            child: SizedBox(
-              height: 40,
-              child: TextField(
-                autofocus: true,
-                onChanged: controller.search,
-                textInputAction: TextInputAction.search,
-                style: const TextStyle(color: Colors.white, fontSize: 16),
-                textAlignVertical: TextAlignVertical.center,
-                decoration: InputDecoration(
-                  filled: true,
-                  fillColor: Colors.grey[900],
-                  hintText: '搜索音乐...',
-                  hintStyle: TextStyle(color: Colors.grey[400], fontSize: 16),
-                  prefixIcon: Icon(Icons.search, color: Colors.grey[400]),
-                  suffixIcon: Obx(() =>
-                      controller.keyword.value.isNotEmpty
+  Widget _buildSearchBar(BuildContext context) {
+    final isLandscape =
+        MediaQuery.orientationOf(context) == Orientation.landscape;
+    return Align(
+      alignment: Alignment.centerLeft,
+      child: ConstrainedBox(
+        constraints: BoxConstraints(
+          maxWidth: isLandscape ? 520.0 : double.infinity,
+        ),
+        child: Container(
+          padding: const EdgeInsets.only(left: 4, right: 16, top: 8, bottom: 8),
+          child: Row(
+            children: [
+              IconButton(
+                icon: const Icon(Icons.arrow_back, color: Colors.white),
+                onPressed: () => Get.back(),
+              ),
+              Expanded(
+                child: SizedBox(
+                  height: 40,
+                  child: TextField(
+                    autofocus: true,
+                    onChanged: controller.search,
+                    textInputAction: TextInputAction.search,
+                    style: const TextStyle(color: Colors.white, fontSize: 16),
+                    textAlignVertical: TextAlignVertical.center,
+                    decoration: InputDecoration(
+                      filled: true,
+                      fillColor: Colors.grey[900],
+                      hintText: '搜索音乐...',
+                      hintStyle:
+                          TextStyle(color: Colors.grey[400], fontSize: 16),
+                      prefixIcon: Icon(Icons.search, color: Colors.grey[400]),
+                      suffixIcon: Obx(() => controller.keyword.value.isNotEmpty
                           ? IconButton(
                               icon: const Icon(Icons.clear,
                                   color: Colors.grey, size: 20),
@@ -62,16 +74,18 @@ class SearchPage extends GetView<MusicSearchController> {
                               },
                             )
                           : const SizedBox()),
-                  border: OutlineInputBorder(
-                    borderRadius: BorderRadius.circular(8),
-                    borderSide: BorderSide.none,
+                      border: OutlineInputBorder(
+                        borderRadius: BorderRadius.circular(8),
+                        borderSide: BorderSide.none,
+                      ),
+                      contentPadding: const EdgeInsets.symmetric(vertical: 10),
+                    ),
                   ),
-                  contentPadding: const EdgeInsets.symmetric(vertical: 10),
                 ),
               ),
-            ),
+            ],
           ),
-        ],
+        ),
       ),
     );
   }

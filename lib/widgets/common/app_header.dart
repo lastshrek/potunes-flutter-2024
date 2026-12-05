@@ -20,6 +20,23 @@ class AppHeader extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final isLandscape =
+        MediaQuery.orientationOf(context) == Orientation.landscape;
+    final searchButton = IconButton(
+      icon: const Icon(Icons.search, color: Colors.white),
+      onPressed: onSearchTap,
+    );
+
+    // 横屏把搜索移到左侧操作区；按钮本身保持原有样式
+    final titleWidget = Text(
+      title,
+      style: const TextStyle(
+        fontSize: 20,
+        fontWeight: FontWeight.bold,
+      ),
+    );
+    final showsSearchOnLeft = isLandscape && showSearch && onSearchTap != null;
+
     return SliverAppBar(
       backgroundColor: Colors.transparent,
       elevation: 0,
@@ -34,19 +51,19 @@ class AppHeader extends StatelessWidget {
               },
             )
           : null,
-      title: Text(
-        title,
-        style: const TextStyle(
-          fontSize: 20,
-          fontWeight: FontWeight.bold,
-        ),
-      ),
+      title: showsSearchOnLeft
+          ? Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                searchButton,
+                const SizedBox(width: 8),
+                titleWidget,
+              ],
+            )
+          : titleWidget,
       actions: [
-        if (showSearch && onSearchTap != null)
-          IconButton(
-            icon: const Icon(Icons.search, color: Colors.white),
-            onPressed: onSearchTap,
-          ),
+        if (showSearch && onSearchTap != null && !showsSearchOnLeft)
+          searchButton,
         if (actions != null) ...actions!,
       ],
     );

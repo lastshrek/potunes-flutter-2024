@@ -18,7 +18,9 @@ import '../../widgets/common/app_drawer.dart';
 import 'package:google_fonts/google_fonts.dart';
 
 class HomePage extends StatefulWidget {
-  const HomePage({super.key});
+  final bool showHeader;
+
+  const HomePage({super.key, this.showHeader = true});
 
   @override
   State<HomePage> createState() => _HomePageState();
@@ -189,13 +191,14 @@ class _HomePageState extends State<HomePage> {
             color: Colors.white,
             child: CustomScrollView(
               slivers: [
-                AppHeader(
-                  title: '',
-                  showSearch: true,
-                  onSearchTap: () {
-                    Get.to(() => const SearchPage());
-                  },
-                ),
+                if (widget.showHeader)
+                  AppHeader(
+                    title: '',
+                    showSearch: true,
+                    onSearchTap: () {
+                      Get.to(() => const SearchPage());
+                    },
+                  ),
                 SliverList(
                   delegate: SliverChildListDelegate([
                     _buildCollectionsSection(context),

@@ -9,7 +9,9 @@ import '../../widgets/song_options_sheet.dart';
 import '../../screens/pages/add_to_playlist_page.dart';
 
 class TopChartsPage extends GetView<TopChartsController> {
-  const TopChartsPage({super.key});
+  final bool showHeader;
+
+  const TopChartsPage({super.key, this.showHeader = true});
 
   @override
   Widget build(BuildContext context) {
@@ -23,7 +25,7 @@ class TopChartsPage extends GetView<TopChartsController> {
         child: CustomScrollView(
           physics: const AlwaysScrollableScrollPhysics(),
           slivers: [
-            const AppHeader(title: 'Top Charts'),
+            if (showHeader) const AppHeader(title: 'Top Charts'),
             Obx(() {
               // 显示加载动画
               if (controller.isRefreshing) {

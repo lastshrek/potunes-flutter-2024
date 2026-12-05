@@ -140,6 +140,8 @@ class _FavouritesPageState extends State<FavouritesPage> {
       );
     }
 
+    final isLandscape =
+        MediaQuery.orientationOf(context) == Orientation.landscape;
     return Scaffold(
       backgroundColor: Colors.black,
       appBar: AppBar(
@@ -179,116 +181,133 @@ class _FavouritesPageState extends State<FavouritesPage> {
 
               return Column(
                 children: [
-                  // 顶部统计信息和控制按钮
-                  Container(
-                    padding: const EdgeInsets.all(16),
-                    child: Row(
-                      children: [
-                        const Icon(
-                          Icons.favorite,
-                          color: Color(0xFFDA5597),
-                          size: 24,
+                  // 顶部统计信息和控制按钮：横屏收进左侧操作区
+                  Align(
+                    alignment: Alignment.centerLeft,
+                    child: ConstrainedBox(
+                      constraints: BoxConstraints(
+                        maxWidth: isLandscape ? 480.0 : double.infinity,
+                      ),
+                      child: Container(
+                        padding: const EdgeInsets.all(16),
+                        child: Row(
+                          children: [
+                            const Icon(
+                              Icons.favorite,
+                              color: Color(0xFFDA5597),
+                              size: 24,
+                            ),
+                            const SizedBox(width: 8),
+                            Text(
+                              '${favourites.length} Songs',
+                              style: const TextStyle(
+                                color: Colors.grey,
+                                fontSize: 14,
+                              ),
+                            ),
+                            const Spacer(),
+                            // 随机播放按钮
+                            IconButton(
+                              icon: const FaIcon(
+                                FontAwesomeIcons.shuffle,
+                                color: Colors.white,
+                                size: 20,
+                              ),
+                              onPressed: () {
+                                if (favourites.isNotEmpty) {
+                                  final shuffledList =
+                                      List<Map<String, dynamic>>.from(
+                                          favourites)
+                                        ..shuffle();
+                                  _playSong(shuffledList[0], shuffledList, 0);
+                                }
+                              },
+                            ),
+                            // 播放全部按钮
+                            IconButton(
+                              icon: const FaIcon(
+                                FontAwesomeIcons.play,
+                                color: Colors.white,
+                                size: 20,
+                              ),
+                              onPressed: () {
+                                if (favourites.isNotEmpty) {
+                                  _playSong(favourites[0], favourites, 0);
+                                }
+                              },
+                            ),
+                          ],
                         ),
-                        const SizedBox(width: 8),
-                        Text(
-                          '${favourites.length} Songs',
-                          style: const TextStyle(
-                            color: Colors.grey,
-                            fontSize: 14,
-                          ),
-                        ),
-                        const Spacer(),
-                        // 随机播放按钮
-                        IconButton(
-                          icon: const FaIcon(
-                            FontAwesomeIcons.shuffle,
-                            color: Colors.white,
-                            size: 20,
-                          ),
-                          onPressed: () {
-                            if (favourites.isNotEmpty) {
-                              final shuffledList =
-                                  List<Map<String, dynamic>>.from(favourites)
-                                    ..shuffle();
-                              _playSong(shuffledList[0], shuffledList, 0);
-                            }
-                          },
-                        ),
-                        // 播放全部按钮
-                        IconButton(
-                          icon: const FaIcon(
-                            FontAwesomeIcons.play,
-                            color: Colors.white,
-                            size: 20,
-                          ),
-                          onPressed: () {
-                            if (favourites.isNotEmpty) {
-                              _playSong(favourites[0], favourites, 0);
-                            }
-                          },
-                        ),
-                      ],
+                      ),
                     ),
                   ),
 
-                  // 添加分段选择器
-                  Container(
-                    margin:
-                        const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
-                    decoration: BoxDecoration(
-                      color: Colors.grey[900],
-                      borderRadius: BorderRadius.circular(8),
-                    ),
-                    child: Obx(
-                      () => Row(
-                        children: [
-                          Expanded(
-                            child: GestureDetector(
-                              onTap: () => selectedIndex.value = 0,
-                              child: Container(
-                                padding:
-                                    const EdgeInsets.symmetric(vertical: 12),
-                                decoration: BoxDecoration(
-                                  color: selectedIndex.value == 0
-                                      ? const Color(0xFFDA5597)
-                                      : null,
-                                  borderRadius: BorderRadius.circular(8),
-                                ),
-                                child: const Text(
-                                  'Songs',
-                                  textAlign: TextAlign.center,
-                                  style: TextStyle(
-                                    color: Colors.white,
-                                    fontWeight: FontWeight.w500,
+                  // 添加分段选择器：横屏同样收进左侧
+                  Align(
+                    alignment: Alignment.centerLeft,
+                    child: ConstrainedBox(
+                      constraints: BoxConstraints(
+                        maxWidth: isLandscape ? 480.0 : double.infinity,
+                      ),
+                      child: Container(
+                        margin: const EdgeInsets.symmetric(
+                            horizontal: 16, vertical: 8),
+                        decoration: BoxDecoration(
+                          color: Colors.grey[900],
+                          borderRadius: BorderRadius.circular(8),
+                        ),
+                        child: Obx(
+                          () => Row(
+                            children: [
+                              Expanded(
+                                child: GestureDetector(
+                                  onTap: () => selectedIndex.value = 0,
+                                  child: Container(
+                                    padding: const EdgeInsets.symmetric(
+                                        vertical: 12),
+                                    decoration: BoxDecoration(
+                                      color: selectedIndex.value == 0
+                                          ? const Color(0xFFDA5597)
+                                          : null,
+                                      borderRadius: BorderRadius.circular(8),
+                                    ),
+                                    child: const Text(
+                                      'Songs',
+                                      textAlign: TextAlign.center,
+                                      style: TextStyle(
+                                        color: Colors.white,
+                                        fontWeight: FontWeight.w500,
+                                      ),
+                                    ),
                                   ),
                                 ),
                               ),
-                            ),
-                          ),
-                          Expanded(
-                            child: GestureDetector(
-                              onTap: () => selectedIndex.value = 1,
-                              child: Container(
-                                padding:
-                                    const EdgeInsets.symmetric(vertical: 12),
-                                decoration: BoxDecoration(
-                                  color: selectedIndex.value == 1
-                                      ? const Color(0xFFDA5597)
-                                      : null,
-                                  borderRadius: BorderRadius.circular(8),
-                                ),
-                                child: const Text(
-                                  'Albums',
-                                  textAlign: TextAlign.center,
-                                  style: TextStyle(
-                                    color: Colors.white,
-                                    fontWeight: FontWeight.w500,
+                              Expanded(
+                                child: GestureDetector(
+                                  onTap: () => selectedIndex.value = 1,
+                                  child: Container(
+                                    padding: const EdgeInsets.symmetric(
+                                        vertical: 12),
+                                    decoration: BoxDecoration(
+                                      color: selectedIndex.value == 1
+                                          ? const Color(0xFFDA5597)
+                                          : null,
+                                      borderRadius: BorderRadius.circular(8),
+                                    ),
+                                    child: const Text(
+                                      'Albums',
+                                      textAlign: TextAlign.center,
+                                      style: TextStyle(
+                                        color: Colors.white,
+                                        fontWeight: FontWeight.w500,
+                                      ),
+                                    ),
                                   ),
                                 ),
                               ),
-                            ),
+                            ],
                           ),
-                        ],
+                        ),
                       ),
                     ),
                   ),

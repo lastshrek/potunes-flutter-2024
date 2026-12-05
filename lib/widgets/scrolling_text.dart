@@ -7,6 +7,8 @@ class ScrollingText extends StatefulWidget {
   final TextStyle titleStyle;
   final TextStyle subtitleStyle;
   final double width;
+  final TextAlign textAlign;
+  final CrossAxisAlignment crossAxisAlignment;
 
   const ScrollingText({
     super.key,
@@ -15,13 +17,16 @@ class ScrollingText extends StatefulWidget {
     required this.titleStyle,
     required this.subtitleStyle,
     required this.width,
+    this.textAlign = TextAlign.center,
+    this.crossAxisAlignment = CrossAxisAlignment.center,
   });
 
   @override
   State<ScrollingText> createState() => _ScrollingTextState();
 }
 
-class _ScrollingTextState extends State<ScrollingText> with SingleTickerProviderStateMixin {
+class _ScrollingTextState extends State<ScrollingText>
+    with SingleTickerProviderStateMixin {
   late ScrollController _titleController;
   late ScrollController _subtitleController;
   Timer? _titleTimer;
@@ -83,7 +88,8 @@ class _ScrollingTextState extends State<ScrollingText> with SingleTickerProvider
   void didUpdateWidget(ScrollingText oldWidget) {
     super.didUpdateWidget(oldWidget);
     // 当文本内容改变时重新检查
-    if (oldWidget.title != widget.title || oldWidget.subtitle != widget.subtitle) {
+    if (oldWidget.title != widget.title ||
+        oldWidget.subtitle != widget.subtitle) {
       _checkIfNeedsScroll();
     }
   }
@@ -184,7 +190,7 @@ class _ScrollingTextState extends State<ScrollingText> with SingleTickerProvider
       width: widget.width,
       child: Column(
         mainAxisSize: MainAxisSize.min,
-        crossAxisAlignment: CrossAxisAlignment.center,
+        crossAxisAlignment: widget.crossAxisAlignment,
         children: [
           SingleChildScrollView(
             controller: _titleController,
@@ -195,7 +201,7 @@ class _ScrollingTextState extends State<ScrollingText> with SingleTickerProvider
               key: _titleKey,
               style: widget.titleStyle,
               maxLines: 1,
-              textAlign: TextAlign.center,
+              textAlign: widget.textAlign,
             ),
           ),
           const SizedBox(height: 4),
@@ -208,7 +214,7 @@ class _ScrollingTextState extends State<ScrollingText> with SingleTickerProvider
               key: _subtitleKey,
               style: widget.subtitleStyle,
               maxLines: 1,
-              textAlign: TextAlign.center,
+              textAlign: widget.textAlign,
             ),
           ),
         ],

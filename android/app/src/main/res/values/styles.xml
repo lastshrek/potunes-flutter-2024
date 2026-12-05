@@ -36,6 +36,15 @@
         <item name="android:enforceNavigationBarContrast">false</item>
     </style>
 
+    <style name="PlayerWindowTheme" parent="Theme.AppCompat.Light.NoActionBar">
+        <item name="android:windowBackground">#08080A</item>
+        <item name="android:statusBarColor">#08080A</item>
+        <item name="android:navigationBarColor">#08080A</item>
+        <item name="android:windowLightStatusBar">false</item>
+        <item name="android:windowLightNavigationBar">false</item>
+    </style>
+    <style name="PlayerLaunchTheme" parent="PlayerWindowTheme" />
+
     <!-- uCrop 裁剪主题（AppCompat Light，uCrop 2.2.11 原生支持 edge-to-edge） -->
     <style name="UCropThemeLight" parent="Theme.AppCompat.Light.NoActionBar" />
 </resources>
