@@ -108,4 +108,7 @@ configurations.all {
     resolutionStrategy {
         force 'com.github.yalantis:ucrop:2.2.11'
     }
+    // JitPack 上存在大小写不同的两个 groupId，Gradle 会当成两个模块引入，
+    // 导致 UCrop 类重复。排除大写版本，只保留项目声明的小写版本。
+    exclude group: 'com.github.Yalantis', module: 'ucrop'
 }

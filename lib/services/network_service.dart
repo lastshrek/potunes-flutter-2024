@@ -116,7 +116,7 @@ class NetworkService {
     try {
       final response = await _client.get<dynamic>('${ApiConfig.playlist}/$id',
           cancelToken: cancelToken);
-      print('getPlaylistById response: $response');
+      // 不打印整份曲目 JSON：长列表会阻塞 UI 且产生大量日志
 
       if (response is Map &&
           response['statusCode'] == 200 &&
@@ -897,6 +897,13 @@ class NetworkService {
       final date =
           '${now.year}-${now.month.toString().padLeft(2, '0')}-${now.day.toString().padLeft(2, '0')}';
 
+      // 后端校验要求「原始专辑」非空，缺失时直接跳过，避免无意义的 422
+      final originalAlbum = track['original_album']?.toString() ?? '';
+      if (originalAlbum.isEmpty) {
+        debugPrint('updateTrackPlayCount skipped: 原始专辑为空');
+        return false;
+      }
+
       // 构建请求体，只发送后端需要的字段，避免 422
       final requestBody = <String, dynamic>{
         'id': track['id'],
@@ -909,14 +916,13 @@ class NetworkService {
         'url': track['url'],
         'type': track['id'] == 0 ? 'netease' : 'potunes',
         'date': date,
+        // 后端 LikeDto 对这些字段有 @IsNotEmpty 校验，必须始终带上（0/空数组可通过）
+        'playlist_id': track['playlist_id'] ?? 0,
+        'ar': track['ar'] ?? [],
+        'original_album': originalAlbum,
+        'original_album_id': track['original_album_id'] ?? 0,
+        'mv': track['mv'] ?? 0,
       };
-      // 可选字段，存在时才发送
-      if (track['playlist_id'] != null) {
-        requestBody['playlist_id'] = track['playlist_id'];
-      }
-      if (track['ar'] != null) {
-        requestBody['ar'] = track['ar'];
-      }
       final response = await _client.post<dynamic>(
         ApiConfig.updatePlayCount,
         data: requestBody,

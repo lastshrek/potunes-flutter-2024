@@ -52,22 +52,42 @@ class TrackListItem extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final audioService = Get.find<AudioService>();
-    final highlightColor = const Color(0xFFDA5597);
+    const highlightColor = Color(0xFFDA5597);
 
-    return Obx(() {
-      final isCurrentTrack = audioService.isCurrentTrack(track);
+    final leadingWidget = CurrentTrackHighlight(
+      track: track,
+      child: CachedImage(
+        url: track['cover_url'] ?? '',
+        width: 56,
+        height: 56,
+      ),
+    );
 
-      return ListTile(
-        contentPadding: const EdgeInsets.symmetric(horizontal: 16),
-        leading: CurrentTrackHighlight(
-          track: track,
-          child: CachedImage(
-            url: track['cover_url'] ?? '',
-            width: 56,
-            height: 56,
+    final trailingWidget = Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        if (showDuration)
+          Text(
+            _formatDuration(int.tryParse(track['duration'].toString()) ?? 0),
+            style: (durationStyle ??
+                const TextStyle(
+                  color: Colors.grey,
+                  fontSize: 14,
+                )),
           ),
-        ),
-        title: RichText(
+        if (trailing != null) ...[
+          const SizedBox(width: 8),
+          trailing!,
+        ],
+      ],
+    );
+
+    return ListTile(
+      contentPadding: const EdgeInsets.symmetric(horizontal: 16),
+      leading: leadingWidget,
+      title: Obx(() {
+        final isCurrentTrack = audioService.isCurrentTrack(track);
+        return RichText(
           maxLines: 2,
           overflow: TextOverflow.ellipsis,
           text: TextSpan(
@@ -96,11 +116,14 @@ class TrackListItem extends StatelessWidget {
               ),
             ],
           ),
-        ),
-        subtitle: Row(
-          children: [
-            Expanded(
-              child: Text(
+        );
+      }),
+      subtitle: Row(
+        children: [
+          Expanded(
+            child: Obx(() {
+              final isCurrentTrack = audioService.isCurrentTrack(track);
+              return Text(
                 track['artist'] ?? '',
                 style: (subtitleStyle ??
                         TextStyle(
@@ -108,48 +131,31 @@ class TrackListItem extends StatelessWidget {
                           fontSize: 14,
                         ))
                     .withSubtleHighlight(isCurrentTrack, highlightColor),
-              ),
-            ),
-            if (track['type'] == 'netease')
-              Padding(
-                padding: const EdgeInsets.only(left: 6),
-                child: Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 1),
-                  decoration: BoxDecoration(
-                    borderRadius: BorderRadius.circular(3),
-                    border: Border.all(color: Colors.grey[600]!),
-                  ),
-                  child: Text(
-                    '网易',
-                    style: TextStyle(
-                      color: Colors.grey[500],
-                      fontSize: 10,
-                    ),
+              );
+            }),
+          ),
+          if (track['type'] == 'netease')
+            Padding(
+              padding: const EdgeInsets.only(left: 6),
+              child: Container(
+                padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 1),
+                decoration: BoxDecoration(
+                  borderRadius: BorderRadius.circular(3),
+                  border: Border.all(color: Colors.grey[600]!),
+                ),
+                child: Text(
+                  '网易',
+                  style: TextStyle(
+                    color: Colors.grey[500],
+                    fontSize: 10,
                   ),
                 ),
               ),
-          ],
-        ),
-        trailing: Row(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            if (showDuration)
-              Text(
-                _formatDuration(int.parse(track['duration'].toString())),
-                style: (durationStyle ??
-                    const TextStyle(
-                      color: Colors.grey,
-                      fontSize: 14,
-                    )),
-              ),
-            if (trailing != null) ...[
-              const SizedBox(width: 8),
-              trailing!,
-            ],
-          ],
-        ),
-        onTap: _handleTap,
-      );
-    });
+            ),
+        ],
+      ),
+      trailing: trailingWidget,
+      onTap: _handleTap,
+    );
   }
 }

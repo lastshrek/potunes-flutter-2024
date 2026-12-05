@@ -13,7 +13,6 @@ import '../services/user_service.dart';
 import '../controllers/app_controller.dart';
 
 class HomeScreen extends StatefulWidget {
-  static final pageController = PageController();
   const HomeScreen({super.key});
 
   @override
@@ -33,55 +32,38 @@ class _HomeScreenState extends State<HomeScreen> {
   void initState() {
     super.initState();
     navigationController = Get.put(NavigationController());
-    // 将 State 注入到 Get 中，以便其他页面可以访问
     Get.put(this);
-
-    // 监听 NavigationController 的变化
-    ever(navigationController.currentPage.obs, (index) {
-      if (mounted) {
-        navigationController.pageController.jumpToPage(index);
-      }
-    });
   }
 
-  @override
-  void dispose() {
-    navigationController.pageController.dispose();
-    super.dispose();
+  void _selectTab(int index) {
+    navigationController.changePage(index);
+    Get.find<AppController>().currentIndex = index;
   }
 
   void _onTabTapped(int index) {
-    if (index == 2) {
-      final isLoggedIn = UserService.to.isLoggedIn;
+    if (index == navigationController.currentPage) return;
 
-      if (!isLoggedIn) {
-        AppDialogs.showBottomSheet(
-          context: context,
-          isDismissible: true,
-          builder: (ctx) => const LoginPage(),
-        ).then((value) {
-          if (value == true) {
-            setState(() {
-              navigationController.changePage(index);
-              navigationController.pageController.jumpToPage(index);
-              // 同步更新 AppController
-              Get.find<AppController>().currentIndex = index;
-            });
-          }
-        });
-        return;
-      }
+    if (index == 2 && !UserService.to.isLoggedIn) {
+      AppDialogs.showBottomSheet(
+        context: context,
+        isDismissible: true,
+        builder: (ctx) => const LoginPage(),
+      ).then((value) {
+        if (value == true && mounted) {
+          _selectTab(index);
+        }
+      });
+      return;
     }
-    setState(() {
-      navigationController.changePage(index);
-      navigationController.pageController.jumpToPage(index);
-      // 同步更新 AppController
-      Get.find<AppController>().currentIndex = index;
-    });
+
+    _selectTab(index);
   }
 
   @override
   Widget build(BuildContext context) {
+    final isLandscape =
+        MediaQuery.orientationOf(context) == Orientation.landscape;
+
     return Scaffold(
       drawer: Drawer(
         child: ListView(
@@ -114,7 +96,6 @@ class _HomeScreenState extends State<HomeScreen> {
               leading: const Icon(Icons.info),
               title: const Text('关于'),
               onTap: () {
-                // TODO: 导航到关于页面
                 Navigator.pop(context);
               },
             ),
@@ -135,17 +116,16 @@ class _HomeScreenState extends State<HomeScreen> {
                 children: _pages,
               ),
             ),
-            const MiniPlayer(isAboveBottomBar: true),
+            const MiniPlayer(isAboveBottomBar: false),
           ],
         ),
       ),
-      extendBody: true,
       bottomNavigationBar: Container(
         decoration: BoxDecoration(
           color: Colors.black,
           boxShadow: [
             BoxShadow(
-              color: Colors.black.withOpacity(0.2),
+              color: Colors.black.withValues(alpha: 0.2),
               blurRadius: 8,
               offset: const Offset(0, -2),
             ),
@@ -155,11 +135,12 @@ class _HomeScreenState extends State<HomeScreen> {
               currentIndex: navigationController.currentPage,
               onTap: _onTabTapped,
               selectedItemColor: Colors.white,
-              unselectedItemColor: Colors.white.withOpacity(0.5),
+              unselectedItemColor: Colors.white.withValues(alpha: 0.5),
               selectedColorOpacity: 0.15,
               margin: EdgeInsets.only(
-                bottom: MediaQuery.of(context).padding.bottom + 12,
-                top: 12,
+                bottom:
+                    MediaQuery.paddingOf(context).bottom + (isLandscape ? 6 : 12),
+                top: isLandscape ? 6 : 12,
                 left: 12,
                 right: 12,
               ),

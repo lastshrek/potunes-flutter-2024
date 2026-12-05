@@ -17,52 +17,10 @@ private let channelName = "im.coinchat.treehole/audio_control"
     _ application: UIApplication,
     didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]?
   ) -> Bool {
-    if let controller = window?.rootViewController as? FlutterViewController {
-      // 使用正确的 channel 名称
-      methodChannel = FlutterMethodChannel(
-        name: channelName,
-        binaryMessenger: controller.binaryMessenger
-      )
-      
-      // 处理来自 Flutter 的更新请求
-      methodChannel?.setMethodCallHandler { [weak self] (call, result) in
-        guard let self = self else { return }
-        
-        switch call.method {
-        case "updateNowPlaying":
-          if let args = call.arguments as? [String: Any],
-             let title = args["title"] as? String,
-             let artist = args["artist"] as? String,
-             let duration = args["duration"] as? Double,
-             let currentTime = args["currentTime"] as? Double,
-             let isPlaying = args["isPlaying"] as? Bool,
-             let coverUrl = args["coverUrl"] as? String {
-            
-            self.updateNowPlayingInfo(
-              title: title,
-              artist: artist,
-              duration: duration,
-              currentTime: currentTime,
-              isPlaying: isPlaying,
-              coverUrl: coverUrl
-            )
-            result(nil)
-          } else {
-            result(FlutterError(code: "INVALID_ARGUMENTS", 
-                              message: "Invalid arguments for updateNowPlaying", 
-                              details: nil))
-          }
-          
-        case "setupRemoteControl":
-          // 不再需要手动设置远程控制，让 just_audio_background 完全管理
-          result(nil)
-          
-        default:
-          result(FlutterMethodNotImplemented)
-        }
-      }
-    }
-    
+    // MethodChannel 依赖 FlutterViewController.binaryMessenger，
+    // 采用 UIScene 后窗口在 scene(_:willConnectTo:options:) 中才创建，
+    // 因此初始化移入 configureMethodChannel，由 SceneDelegate 在连接完成后调用。
+
     // 配置音频会话
     do {
       try AVAudioSession.sharedInstance().setCategory(
@@ -108,7 +66,52 @@ private let channelName = "im.coinchat.treehole/audio_control"
     
     return super.application(application, didFinishLaunchingWithOptions: launchOptions)
   }
-  
+
+  // UIScene 连接完成后，由 SceneDelegate 调用，建立 Flutter 与原生之间的 MethodChannel
+  func configureMethodChannel(with messenger: FlutterBinaryMessenger) {
+    methodChannel = FlutterMethodChannel(
+      name: channelName,
+      binaryMessenger: messenger
+    )
+
+    methodChannel?.setMethodCallHandler { [weak self] (call, result) in
+      guard let self = self else { return }
+
+      switch call.method {
+      case "updateNowPlaying":
+        if let args = call.arguments as? [String: Any],
+           let title = args["title"] as? String,
+           let artist = args["artist"] as? String,
+           let duration = args["duration"] as? Double,
+           let currentTime = args["currentTime"] as? Double,
+           let isPlaying = args["isPlaying"] as? Bool,
+           let coverUrl = args["coverUrl"] as? String {
+
+          self.updateNowPlayingInfo(
+            title: title,
+            artist: artist,
+            duration: duration,
+            currentTime: currentTime,
+            isPlaying: isPlaying,
+            coverUrl: coverUrl
+          )
+          result(nil)
+        } else {
+          result(FlutterError(code: "INVALID_ARGUMENTS",
+                              message: "Invalid arguments for updateNowPlaying",
+                              details: nil))
+        }
+
+      case "setupRemoteControl":
+        // 不再需要手动设置远程控制，让 just_audio_background 完全管理
+        result(nil)
+
+      default:
+        result(FlutterMethodNotImplemented)
+      }
+    }
+  }
+
   private func setupInitialNowPlaying() {
     // 设置初始播放信息
     nowPlayingInfo[MPMediaItemPropertyTitle] = "未在播放"
@@ -171,6 +174,10 @@ private let channelName = "im.coinchat.treehole/audio_control"
   }
   
   private var remoteControlConfigured = false
+  private var currentCoverUrl: String?
+  private var cachedArtworkUrl: String?
+  private var cachedArtwork: MPMediaItemArtwork?
+  private var coverDataTask: URLSessionDataTask?
   
   private func updateNowPlayingInfo(
     title: String,
@@ -180,8 +187,6 @@ private let channelName = "im.coinchat.treehole/audio_control"
     isPlaying: Bool,
     coverUrl: String? = nil
   ) {
-    print("Updating now playing info - Title: \(title), Artist: \(artist)")
-    
     // 只在第一次时配置远程控制命令
     if !remoteControlConfigured {
       configureRemoteCommands()
@@ -205,31 +210,52 @@ private let channelName = "im.coinchat.treehole/audio_control"
     nowPlayingInfo[MPNowPlayingInfoPropertyPlaybackQueueIndex] = 0
     nowPlayingInfo[MPNowPlayingInfoPropertyPlaybackQueueCount] = 2
     
-    // 如果有封面URL，异步加载封面图
-    if let coverUrlString = coverUrl, let url = URL(string: coverUrlString) {
-      URLSession.shared.dataTask(with: url) { [weak self] data, response, error in
-        guard let self = self,
-              let imageData = data,
-              let image = UIImage(data: imageData) else {
-          print("Failed to load cover image")
-          return
+    // 封面按 URL 去重，防止进度更新重复发起网络请求以及旧封面覆盖新曲目
+    let normalizedCoverUrl = (coverUrl?.isEmpty == false) ? coverUrl : nil
+    if normalizedCoverUrl != currentCoverUrl {
+      currentCoverUrl = normalizedCoverUrl
+      coverDataTask?.cancel()
+      coverDataTask = nil
+
+      if let coverUrlString = normalizedCoverUrl {
+        if coverUrlString == cachedArtworkUrl, let artwork = cachedArtwork {
+          nowPlayingInfo[MPMediaItemPropertyArtwork] = artwork
+        } else {
+          nowPlayingInfo.removeValue(forKey: MPMediaItemPropertyArtwork)
+          if let url = URL(string: coverUrlString) {
+            let task = URLSession.shared.dataTask(with: url) { [weak self] data, _, _ in
+              guard let self = self,
+                    let imageData = data,
+                    let image = UIImage(data: imageData) else {
+                return
+              }
+
+              let artwork = MPMediaItemArtwork(boundsSize: image.size) { _ in image }
+              DispatchQueue.main.async {
+                guard self.currentCoverUrl == coverUrlString else {
+                  return
+                }
+                self.cachedArtworkUrl = coverUrlString
+                self.cachedArtwork = artwork
+                self.nowPlayingInfo[MPMediaItemPropertyArtwork] = artwork
+                MPNowPlayingInfoCenter.default().nowPlayingInfo = self.nowPlayingInfo
+              }
+            }
+            coverDataTask = task
+            task.resume()
+          }
         }
-        
-        // 在主线程更新控制中心
-        DispatchQueue.main.async {
-          let artwork = MPMediaItemArtwork(boundsSize: image.size) { _ in image }
-          self.nowPlayingInfo[MPMediaItemPropertyArtwork] = artwork
-          MPNowPlayingInfoCenter.default().nowPlayingInfo = self.nowPlayingInfo
-          print("Updated now playing info with artwork")
-        }
-      }.resume()
+      } else {
+        nowPlayingInfo.removeValue(forKey: MPMediaItemPropertyArtwork)
+      }
+    } else if let coverUrlString = normalizedCoverUrl,
+              coverUrlString == cachedArtworkUrl,
+              let artwork = cachedArtwork {
+      nowPlayingInfo[MPMediaItemPropertyArtwork] = artwork
     }
     
     // 立即更新控制中心（不等待封面加载）
     MPNowPlayingInfoCenter.default().nowPlayingInfo = nowPlayingInfo
-    
-    let commandCenter = MPRemoteCommandCenter.shared()
-    print("Now playing updated - nextTrackCommand.isEnabled: \(commandCenter.nextTrackCommand.isEnabled)")
   }
   
   private func configureRemoteCommands() {
@@ -289,5 +315,37 @@ private let channelName = "im.coinchat.treehole/audio_control"
     }
     
     print("Remote commands configured - nextTrackCommand.isEnabled: \(commandCenter.nextTrackCommand.isEnabled)")
+  }
+}
+
+// MARK: - UIScene 适配
+// Xcode 27 / iOS 27 起要求应用采用 UIScene 生命周期，旧的 window 方式会启动即闪退。
+// 这里在场景连接时创建窗口、装载 Main.storyboard 中的 FlutterViewController，
+// 并把窗口回填给 FlutterAppDelegate，保证插件注册与 MethodChannel 正常初始化。
+class SceneDelegate: UIResponder, UIWindowSceneDelegate {
+  var window: UIWindow?
+
+  func scene(
+    _ scene: UIScene,
+    willConnectTo session: UISceneSession,
+    options connectionOptions: UIScene.ConnectionOptions
+  ) {
+    guard let windowScene = scene as? UIWindowScene else { return }
+
+    let window = UIWindow(windowScene: windowScene)
+    let storyboard = UIStoryboard(name: "Main", bundle: nil)
+    window.rootViewController = storyboard.instantiateInitialViewController()
+    self.window = window
+    window.makeKeyAndVisible()
+
+    // FlutterAppDelegate 通过 window.rootViewController 查找 Flutter 引擎以注册插件
+    if let appDelegate = UIApplication.shared.delegate as? FlutterAppDelegate {
+      appDelegate.window = window
+    }
+
+    if let flutterVC = window.rootViewController as? FlutterViewController,
+       let appDelegate = UIApplication.shared.delegate as? AppDelegate {
+      appDelegate.configureMethodChannel(with: flutterVC.binaryMessenger)
+    }
   }
 }

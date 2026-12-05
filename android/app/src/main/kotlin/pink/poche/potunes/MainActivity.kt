@@ -89,8 +89,8 @@ class MainActivity: AudioServiceActivity() {
                     val currentTime = call.argument<Double>("currentTime")?.toLong() ?: 0L
                     val isPlaying = call.argument<Boolean>("isPlaying") ?: false
                     
-                    // duration 和 currentTime 已经是毫秒，直接使用
-                    updateMusicPlayerService(title, artist, coverUrl, duration, currentTime, isPlaying)
+                    // 自定义 MusicPlayerService 已移除，MediaSession/通知由
+                    // just_audio_background 管理；这里不再每 2 秒尝试启动不存在的服务。
                     result.success(null)
                 }
                 "requestBatteryOptimization" -> {

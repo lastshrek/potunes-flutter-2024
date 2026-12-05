@@ -81,6 +81,8 @@ class HorizontalPlaylistList extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final showSkeleton = isLoading && playlists.isEmpty;
+
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
@@ -90,7 +92,7 @@ class HorizontalPlaylistList extends StatelessWidget {
             mainAxisAlignment: MainAxisAlignment.spaceBetween,
             crossAxisAlignment: CrossAxisAlignment.center,
             children: [
-              isLoading
+              showSkeleton
                   ? const SkeletonLoading(
                       width: 100,
                       height: 18,
@@ -108,7 +110,7 @@ class HorizontalPlaylistList extends StatelessWidget {
                 SizedBox(
                   width: 24,
                   height: 24,
-                  child: isLoading
+                  child: showSkeleton
                       ? const SkeletonLoading(
                           width: 24,
                           height: 24,
@@ -134,9 +136,9 @@ class HorizontalPlaylistList extends StatelessWidget {
           child: ListView.builder(
             padding: const EdgeInsets.symmetric(horizontal: 16),
             scrollDirection: Axis.horizontal,
-            itemCount: isLoading ? 3 : playlists.length,
+            itemCount: showSkeleton ? 3 : playlists.length,
             itemBuilder: (context, index) {
-              if (isLoading) {
+              if (showSkeleton) {
                 return Container(
                   width: 130,
                   margin: const EdgeInsets.only(right: 14),

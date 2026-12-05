@@ -2,6 +2,7 @@ import 'package:get/get.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'dart:convert';
 import '../services/network_service.dart';
+import '../services/ws_sync_service.dart';
 import '../utils/error_reporter.dart';
 
 class UserService extends GetxService {
@@ -67,6 +68,8 @@ class UserService extends GetxService {
       _userData.value = userData;
       _userId.value = userData['id'] ?? 0;
       _isLoggedIn.value = true;
+
+      WsSyncService.to.connect();
     } catch (e) {
       rethrow;
     }
@@ -89,6 +92,7 @@ class UserService extends GetxService {
   }
 
   Future<void> logout() async {
+    WsSyncService.to.disconnect();
     await _clearUserData();
   }
 

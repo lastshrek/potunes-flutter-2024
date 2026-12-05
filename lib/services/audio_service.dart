@@ -122,17 +122,28 @@ class AudioService extends GetxService {
   // 添加服务状态标志
   bool _isForegroundServiceRunning = false;
 
+  // 请求序号与源复用标记（防止快速切歌/并发歌词请求互相覆盖）
+  int _playbackRequestId = 0;
+  int _lyricsRequestId = 0;
+  bool _audioSourceMatchesPlaylist = false;
+
+  // 原生媒体信息同步节流状态
+  DateTime? _lastNowPlayingSyncAt;
+  String? _lastNowPlayingTrackKey;
+  bool? _lastNowPlayingPlaying;
+
+  // 统一管理的播放器流订阅
+  StreamSubscription<PlayerState>? _playerStateSub;
+  StreamSubscription<int?>? _currentIndexSub;
+  StreamSubscription<bool>? _playingSub;
+  StreamSubscription<ProcessingState>? _processingStateSub;
+  StreamSubscription<Duration>? _positionSub;
+  StreamSubscription<Duration?>? _durationSub;
+
   @override
   void onInit() {
     super.onInit();
 
-    // 监听播放器状态
-    _audioPlayer.playerStateStream.listen((state) {
-      _isPlaying.value = state.playing;
-      _isBuffering.value = state.processingState == ProcessingState.buffering;
-    });
-
-    // 修改 platform 声明，移除 const
     final platform = MethodChannel(channelName);
     platform.setMethodCallHandler((call) async {
       if (call.method == 'controlCenterEvent') {
@@ -180,8 +191,8 @@ class AudioService extends GetxService {
               break;
           }
 
-          // 更新通知中心状态
-          await _updateNowPlaying();
+          // 控制中心交互后立即同步最新状态
+          await _updateNowPlaying(force: true);
         } catch (e, stack) {
           ErrorReporter.showError(
               '❌ Error executing control center event: $e\n$stack');
@@ -195,90 +206,35 @@ class AudioService extends GetxService {
       await session.configure(const AudioSessionConfiguration.music());
     });
 
-    // 添加这些配置
     _audioPlayer.setLoopMode(LoopMode.all);
     _audioPlayer.setShuffleModeEnabled(false);
 
     _setupPlayerListeners();
     _loadLastState();
-
-    // 添加播放器状态监听
-    _audioPlayer.playbackEventStream.listen((event) {});
-
-    // 修改位置监听部分
-    _audioPlayer.positionStream.listen((position) {
-      _position.value = position;
-      _updateCurrentLine(position);
-
-      // 检查播放进度
-      if (_audioPlayer.duration != null) {
-        final duration = _audioPlayer.duration!;
-
-        // 当播放时间达到30秒且未记录时记录一次
-        if (!_hasRecordedPlay &&
-            position.inSeconds >= 30 &&
-            _currentTrack.value != null) {
-          _updatePlayCount();
-          _hasRecordedPlay = true;
-        }
-
-        // 检查是否接近结束 - 移除这里的自动切歌逻辑
-        // FM 模式的自动切歌由 processingStateStream 监听器处理
-        // 避免重复触发 playFMTrack()
-      }
-    });
-
-    // 在播放新歌时重置计时器
-    _audioPlayer.currentIndexStream.listen((index) {
-      // 如果正在设置播放列表，跳过此次更新（playPlaylist 会自己设置正确的值）
-      if (_isSettingPlaylist) return;
-
-      // FM 模式：索引 1 是静音占位符，始终跳过，不更新 _currentTrack / _loadLyrics
-      if (_isFMMode.value && index == 1) {
-        if (!_isLoadingFMTrack) {
-          playFMTrack();
-        }
-        return;
-      }
-
-      if (index != null &&
-          _currentPlaylist.value != null &&
-          _currentPlaylist.value!.isNotEmpty) {
-        // 确保索引在有效范围内
-        final safeIndex = index.clamp(0, _currentPlaylist.value!.length - 1);
-        _currentIndex.value = safeIndex;
-        final currentTrack = _currentPlaylist.value![safeIndex];
-        _currentTrack.value = currentTrack;
-
-        // 更新歌词（同时会更新喜欢状态）
-        _loadLyrics(currentTrack);
-
-        // 查找下一首歌
-        final nextIndex = (safeIndex + 1) % _currentPlaylist.value!.length;
-        _nextTrack.value = _currentPlaylist.value![nextIndex];
-      }
-    });
-
-    // 监听播放状态，自动启动/停止前台服务
-    _audioPlayer.playingStream.listen((isPlaying) {
-      _isPlaying.value = isPlaying;
-      _updateNowPlaying();
-
-      // just_audio_background 会自动处理前台服务
-      // 不需要手动启动/停止
-    });
   }
 
   @override
   void onClose() {
+    _retryFMTimer?.cancel();
+    _playerStateSub?.cancel();
+    _currentIndexSub?.cancel();
+    _playingSub?.cancel();
+    _processingStateSub?.cancel();
+    _positionSub?.cancel();
+    _durationSub?.cancel();
     _audioPlayer.dispose();
     super.onClose();
   }
 
   void _setupPlayerListeners() {
+    _playerStateSub = _audioPlayer.playerStateStream.listen((state) {
+      _isPlaying.value = state.playing;
+      _isBuffering.value = state.processingState == ProcessingState.buffering;
+    });
+
     // 监听当前索引变化
-    _audioPlayer.currentIndexStream.listen((index) async {
-      // 如果正在设置播放列表，跳过此次更新（playPlaylist 会自己设置正确的值）
+    _currentIndexSub = _audioPlayer.currentIndexStream.listen((index) {
+      // 如果正在设置播放列表，跳过此次更新（playPlaylist / skipToQueueItem 会主动同步）
       if (_isSettingPlaylist) return;
 
       // FM 模式：索引 1 是静音占位符，始终跳过，不更新 _currentTrack / _loadLyrics
@@ -292,35 +248,36 @@ class AudioService extends GetxService {
       if (index != null &&
           _currentPlaylist.value != null &&
           _currentPlaylist.value!.isNotEmpty) {
-        // 确保索引在有效范围内
         final safeIndex = index.clamp(0, _currentPlaylist.value!.length - 1);
+        final changed = _currentIndex.value != safeIndex ||
+            !isSameSong(_currentTrack.value, _currentPlaylist.value![safeIndex]);
         _currentIndex.value = safeIndex;
         final currentTrack = _currentPlaylist.value![safeIndex];
         _currentTrack.value = currentTrack;
 
-        // 更新歌词（同时会更新喜欢状态）
-        _loadLyrics(currentTrack);
-
-        // 查找下一首歌
         final nextIndex = (safeIndex + 1) % _currentPlaylist.value!.length;
         _nextTrack.value = _currentPlaylist.value![nextIndex];
+
+        if (changed) {
+          _hasRecordedPlay = false;
+          unawaited(_loadLyrics(currentTrack));
+          unawaited(_updateNowPlaying(force: true));
+        }
       }
-      _updateNowPlaying();
     });
 
     // 监听播放状态
-    _audioPlayer.playingStream.listen((isPlaying) {
+    _playingSub = _audioPlayer.playingStream.listen((isPlaying) {
       _isPlaying.value = isPlaying;
-      _updateNowPlaying();
+      unawaited(_updateNowPlaying(force: true));
     });
 
     // 监听缓冲状态和播放完成状态
-    _audioPlayer.processingStateStream.listen((state) {
+    _processingStateSub = _audioPlayer.processingStateStream.listen((state) {
       _isBuffering.value = state == ProcessingState.loading ||
           state == ProcessingState.buffering;
 
       // FM 模式下，当播放完成时自动获取下一首
-      // Requirements: 1.1, 2.4 - FM 模式后台切歌和行为覆盖
       if (state == ProcessingState.completed &&
           _isFMMode.value &&
           !_isHandlingCompletion) {
@@ -331,40 +288,86 @@ class AudioService extends GetxService {
       }
     });
 
-    // 监听播放进度
-    _audioPlayer.positionStream.listen((position) {
+    // 监听播放进度（单一订阅）
+    _positionSub = _audioPlayer.positionStream.listen((position) {
       // FM 模式下检测上一首按钮行为（位置突然跳回开头）
       if (_isFMMode.value &&
           _lastKnownPosition.inSeconds > 3 &&
           position.inMilliseconds < 1000 &&
           !_isHandlingCompletion &&
           !_isLoadingFMTrack) {
-        // 忽略该位置更新，不 seek 回去以避免音频卡顿
         return;
       }
 
       _lastKnownPosition = position;
       _position.value = position;
-      _position.value = position;
-      _updateNowPlaying();
+      _updateCurrentLine(position);
+
+      if (_audioPlayer.duration != null &&
+          !_hasRecordedPlay &&
+          position.inSeconds >= 30 &&
+          _currentTrack.value != null) {
+        _updatePlayCount();
+        _hasRecordedPlay = true;
+      }
+
+      unawaited(_updateNowPlaying());
     });
 
     // 监听音频时长
-    _audioPlayer.durationStream.listen((duration) {
+    _durationSub = _audioPlayer.durationStream.listen((duration) {
       if (duration != null) {
+        final wasZero = _duration.value == Duration.zero;
         _duration.value = duration;
+        if (wasZero && duration > Duration.zero) {
+          unawaited(_updateNowPlaying(force: true));
+        }
       }
     });
   }
 
+  List<AudioSource> _buildAudioSources(List<Map<String, dynamic>> tracks) {
+    return tracks.map((track) {
+      return AudioSource.uri(
+        Uri.parse(track['url']?.toString() ?? ''),
+        tag: MediaItem(
+          id: '${track['id']}_${track['nId']}',
+          title: track['name']?.toString() ?? '',
+          artist: track['artist']?.toString() ?? '',
+          album: track['album']?.toString() ?? '',
+          duration: Duration(
+            milliseconds:
+                int.tryParse(track['duration']?.toString() ?? '0') ?? 0,
+          ),
+          artUri: Uri.parse(track['cover_url']?.toString() ?? ''),
+          playable: true,
+          displayTitle: track['name']?.toString() ?? '',
+          displaySubtitle: track['artist']?.toString() ?? '',
+          genre: track['genre']?.toString(),
+          artHeaders: const {},
+          extras: {
+            'type': track['type'],
+            'url': track['url'],
+            'isLive': false,
+            'hasLyrics': true,
+          },
+        ),
+      );
+    }).toList();
+  }
+
   Future<void> playPlaylist(List<Map<String, dynamic>> tracks,
       {int initialIndex = 0}) async {
+    if (tracks.isEmpty) return;
+
+    final requestId = ++_playbackRequestId;
+    final safeIndex = initialIndex.clamp(0, tracks.length - 1);
+
     try {
       final stopwatch = Stopwatch()..start();
       debugPrint(
-          '⏯️ [playPlaylist] 开始, 共 ${tracks.length} 首歌, 起始索引 $initialIndex');
+          '⏯️ [playPlaylist] 开始, 共 ${tracks.length} 首歌, 起始索引 $safeIndex');
       _hasRecordedPlay = false;
-      _isSettingPlaylist = true; // 设置标志，防止 currentIndexStream 监听器覆盖
 
       // 退出 FM 模式
       _isFMMode.value = false;
@@ -373,6 +376,7 @@ class AudioService extends GetxService {
       if (_isShuffleMode.value) {
         _isShuffleMode.value = false;
         _originalPlaylist.value = null;
+        _audioSourceMatchesPlaylist = false;
       }
 
       // 确保每个歌曲都有 type 字段
@@ -386,67 +390,68 @@ class AudioService extends GetxService {
         return track;
       }).toList();
 
-      // 转换播放列表为 AudioSource
-      final audioSources = processedTracks.map((track) {
-        return AudioSource.uri(
-          Uri.parse(track['url']?.toString() ?? ''),
-          tag: MediaItem(
-            id: '${track['id']}_${track['nId']}', // 使用组合 ID
-            title: track['name']?.toString() ?? '',
-            artist: track['artist']?.toString() ?? '',
-            album: track['album']?.toString() ?? '',
-            duration: Duration(
-                milliseconds:
-                    int.tryParse(track['duration']?.toString() ?? '0') ?? 0),
-            artUri: Uri.parse(track['cover_url']?.toString() ?? ''),
-            playable: true,
-            displayTitle: track['name']?.toString() ?? '',
-            displaySubtitle: track['artist']?.toString() ?? '',
-            genre: track['genre']?.toString(),
-            artHeaders: const {},
-            extras: {
-              'type': track['type'],
-              'url': track['url'],
-              'isLive': false,
-              'hasLyrics': true,
-            },
-          ),
-        );
-      }).toList();
+      final targetTrack = processedTracks[safeIndex];
+      final nextTrack =
+          processedTracks[(safeIndex + 1) % processedTracks.length];
 
-      // 创建播放列表
+      // 同一队列内切歌：直接 seek 到对应索引，避免重建整个播放列表
+      if (_audioSourceMatchesPlaylist &&
+          _audioPlayer.audioSource != null &&
+          isSamePlaylist(_currentPlaylist.value, processedTracks) &&
+          processedTracks.length == _currentPlaylist.value?.length) {
+        _currentIndex.value = safeIndex;
+        _currentTrack.value = targetTrack;
+        _nextTrack.value = nextTrack;
+
+        unawaited(_loadLyrics(targetTrack));
+        unawaited(_updateNowPlaying(force: true));
+
+        await _audioPlayer.seek(Duration.zero, index: safeIndex);
+        if (requestId != _playbackRequestId) return;
+
+        await _audioPlayer.play();
+        if (requestId != _playbackRequestId) return;
+
+        await _saveLastState();
+        debugPrint(
+            '⏯️ [playPlaylist] 复用队列播放启动 (${stopwatch.elapsedMilliseconds}ms)');
+        return;
+      }
+
+      _isSettingPlaylist = true;
+      _audioSourceMatchesPlaylist = false;
+
+      // 立即更新界面状态并异步拉取歌词，不阻塞音频源加载
+      _currentPlaylist.value = processedTracks;
+      _currentIndex.value = safeIndex;
+      _currentTrack.value = targetTrack;
+      _nextTrack.value = nextTrack;
+
+      unawaited(_loadLyrics(targetTrack));
+      unawaited(_updateNowPlaying(force: true));
+
+      // 让出主线程一帧，让列表高亮更新完成
+      await Future<void>.delayed(Duration.zero);
+      if (requestId != _playbackRequestId) return;
+
       final playlistSource = ConcatenatingAudioSource(
         useLazyPreparation: true,
         shuffleOrder: DefaultShuffleOrder(),
-        children: audioSources,
+        children: _buildAudioSources(processedTracks),
       );
-
-      // 保存当前播放列表
-      _currentPlaylist.value = processedTracks;
-      _currentIndex.value = initialIndex;
-      _currentTrack.value = processedTracks[initialIndex];
-
-      // 让出主线程一帧，让 50 个 TrackListItem 的 Obx rebuild 完成，
-      // 再执行 setAudioSource 同步准备（避免主线程密集工作导致的卡顿）
-      await Future<void>.delayed(Duration.zero);
-
-      // 先加载第一首歌的歌词
-      debugPrint('⏯️ [playPlaylist] 开始加载歌词...');
-      await _loadLyrics(processedTracks[initialIndex]);
-      debugPrint(
-          '⏯️ [playPlaylist] 歌词加载完成 (${stopwatch.elapsedMilliseconds}ms)');
 
       // 设置音频源
       debugPrint('⏯️ [playPlaylist] 开始设置音频源...');
       await _audioPlayer.setAudioSource(
         playlistSource,
-        initialIndex: initialIndex,
+        initialIndex: safeIndex,
         preload: false,
       );
+      if (requestId != _playbackRequestId) return;
       debugPrint(
           '⏯️ [playPlaylist] 音频源设置完成 (${stopwatch.elapsedMilliseconds}ms)');
 
-      // 清除标志
+      _audioSourceMatchesPlaylist = true;
       _isSettingPlaylist = false;
 
       // 设置循环模式
@@ -455,19 +460,20 @@ class AudioService extends GetxService {
       } else {
         await _audioPlayer.setLoopMode(LoopMode.all);
       }
+      if (requestId != _playbackRequestId) return;
 
       // 开始播放
       debugPrint('⏯️ [playPlaylist] 开始播放...');
       await _audioPlayer.play();
       debugPrint('⏯️ [playPlaylist] 播放已启动');
 
-      // just_audio_background 会自动处理前台服务
-
       // 保存状态
       await _saveLastState();
     } catch (e) {
       debugPrint('⏯️ [playPlaylist] 异常: $e');
-      _isSettingPlaylist = false;
+      if (requestId == _playbackRequestId) {
+        _isSettingPlaylist = false;
+      }
       ErrorReporter.showError('Error playing playlist: $e');
     }
   }
@@ -638,8 +644,12 @@ class AudioService extends GetxService {
   }
 
   Future<void> _loadLastState() async {
+    // 记录进入恢复时的请求号：恢复是异步 fire-and-forget，
+    // 若期间用户已点歌/切歌，绝不能让旧恢复流程覆盖或清空新选择
+    final requestId = _playbackRequestId;
     try {
       final prefs = await SharedPreferences.getInstance();
+      if (requestId != _playbackRequestId) return;
 
       // 冷启动始终重置 FM 模式，不持久化
       _isFMMode.value = false;
@@ -687,42 +697,13 @@ class AudioService extends GetxService {
           _currentIndex.value = index;
           _currentTrack.value = playlist[index];
 
-          // 加载歌词
-          await _loadLyrics(playlist[index]);
-
-          // 创建音频源
-          final audioSources = playlist.map((track) {
-            return AudioSource.uri(
-              Uri.parse(track['url']?.toString() ?? ''),
-              tag: MediaItem(
-                id: '${track['id']}_${track['nId']}', // 使用组合 ID
-                title: track['name']?.toString() ?? '',
-                artist: track['artist']?.toString() ?? '',
-                album: track['album']?.toString() ?? '',
-                duration: Duration(
-                    milliseconds:
-                        int.tryParse(track['duration']?.toString() ?? '0') ??
-                            0),
-                artUri: Uri.parse(track['cover_url']?.toString() ?? ''),
-                playable: true,
-                displayTitle: track['name']?.toString() ?? '',
-                displaySubtitle: track['artist']?.toString() ?? '',
-                genre: track['genre']?.toString(),
-                artHeaders: const {},
-                extras: {
-                  'type': track['type'],
-                  'url': track['url'],
-                  'isLive': false,
-                  'hasLyrics': true,
-                },
-              ),
-            );
-          }).toList();
+          // 异步加载歌词
+          unawaited(_loadLyrics(playlist[index]));
 
           final playlistSource = ConcatenatingAudioSource(
             useLazyPreparation: true,
             shuffleOrder: DefaultShuffleOrder(),
-            children: audioSources,
+            children: _buildAudioSources(playlist),
           );
 
           // 设置音频源
@@ -731,10 +712,16 @@ class AudioService extends GetxService {
             initialIndex: index,
             preload: false,
           );
+          // 等待音频源期间用户可能已经点歌，不能让旧恢复流程覆盖队列复用标记
+          if (requestId != _playbackRequestId) return;
+          _audioSourceMatchesPlaylist = !isShuffleMode;
         }
       }
     } catch (e) {
       ErrorReporter.showError('Error loading last state: $e');
+      // 用户已发起新的播放请求时，恢复失败不再清空刚选中的曲目，
+      // 否则迷你播放器会误判为无曲目而隐藏
+      if (requestId != _playbackRequestId) return;
       _currentPlaylist.value = null;
       _currentTrack.value = null;
       _currentIndex.value = 0;
@@ -743,26 +730,30 @@ class AudioService extends GetxService {
   }
 
   Future<void> _loadLyrics(Map<String, dynamic> track) async {
+    final tid = track['id']?.toString() ?? '';
+    final nid = track['nId']?.toString() ?? '';
+
+    // 同一首歌且已有歌词时跳过重复请求
+    if (_currentLyricsId == tid &&
+        _currentLyricsNId == nid &&
+        _parsedLyrics.value != null) {
+      return;
+    }
+
+    final reqId = ++_lyricsRequestId;
+    _currentLyricsId = tid;
+    _currentLyricsNId = nid;
+    _parsedLyrics.value = null;
+    _currentLineIndex.value = 0;
+    _isLoadingLyrics.value = true;
+
     try {
       final lyricStopwatch = Stopwatch()..start();
-      final tid = track['id']?.toString() ?? 'unknown';
       debugPrint('📝 [loadLyrics] 开始加载歌词, trackId=$tid');
-      _isLoadingLyrics.value = true;
 
-      // 避免重复加载相同的歌词
-      if (_currentLyricsId == track['id']?.toString() &&
-          _currentLyricsNId == track['nId']?.toString()) {
-        return;
-      }
+      final response = await _networkService.getLyrics(tid, nid);
+      if (reqId != _lyricsRequestId) return;
 
-      _currentLyricsId = track['id']?.toString();
-      _currentLyricsNId = track['nId']?.toString();
-
-      debugPrint('📝 [loadLyrics] 请求 API...');
-      final response = await _networkService.getLyrics(
-        _currentLyricsId ?? '',
-        _currentLyricsNId ?? '',
-      );
       debugPrint(
           '📝 [loadLyrics] API 返回 (${lyricStopwatch.elapsedMilliseconds}ms)');
 
@@ -774,10 +765,13 @@ class AudioService extends GetxService {
       // 格式化歌词
       _parsedLyrics.value = _formatLyrics(response);
     } catch (e) {
+      if (reqId != _lyricsRequestId) return;
       debugPrint('📝 [loadLyrics] 歌词不可用: $e');
       _parsedLyrics.value = null;
     } finally {
-      _isLoadingLyrics.value = false;
+      if (reqId == _lyricsRequestId) {
+        _isLoadingLyrics.value = false;
+      }
     }
   }
 
@@ -954,75 +948,70 @@ class AudioService extends GetxService {
     }
   }
 
+  // 由 WsSyncService 调用 — 来自其他设备的实时同步
+  void updateLikeFromSync(bool liked) {
+    _isLike.value = liked ? 1 : 0;
+  }
+
   // 修改 skipToQueueItem 方法
   Future<void> skipToQueueItem(int index) async {
+    if (_currentPlaylist.value == null ||
+        index < 0 ||
+        index >= _currentPlaylist.value!.length) {
+      return;
+    }
+
+    final requestId = ++_playbackRequestId;
+    final playlist = _currentPlaylist.value!;
+    final targetTrack = playlist[index];
+    final nextTrack = playlist[(index + 1) % playlist.length];
+
     try {
-      _hasRecordedPlay = false; // 重置记录状态
-      if (_currentPlaylist.value == null ||
-          index < 0 ||
-          index >= _currentPlaylist.value!.length) {
+      _hasRecordedPlay = false;
+
+      // 立即更新状态并异步加载歌词，不阻塞音频切换
+      _currentIndex.value = index;
+      _currentTrack.value = targetTrack;
+      _nextTrack.value = nextTrack;
+      unawaited(_loadLyrics(targetTrack));
+      unawaited(_updateNowPlaying(force: true));
+
+      if (_audioSourceMatchesPlaylist &&
+          !_isFMMode.value &&
+          _audioPlayer.audioSource != null) {
+        await _audioPlayer.seek(Duration.zero, index: index);
+        if (requestId != _playbackRequestId) return;
+        await _audioPlayer.play();
+        if (requestId != _playbackRequestId) return;
+        await _saveLastState();
         return;
       }
 
-      // 获取目标歌曲
-      final targetTrack = _currentPlaylist.value![index];
-
-      // 重新创建播放列表
-      final audioSources = _currentPlaylist.value!.map((track) {
-        return AudioSource.uri(
-          Uri.parse(track['url']?.toString() ?? ''),
-          tag: MediaItem(
-            id: '${track['id']}_${track['nId']}', // 使用组合 ID
-            title: track['name']?.toString() ?? '',
-            artist: track['artist']?.toString() ?? '',
-            album: track['album']?.toString() ?? '',
-            duration: Duration(
-                milliseconds:
-                    int.tryParse(track['duration']?.toString() ?? '0') ?? 0),
-            artUri: Uri.parse(track['cover_url']?.toString() ?? ''),
-            playable: true,
-            displayTitle: track['name']?.toString() ?? '',
-            displaySubtitle: track['artist']?.toString() ?? '',
-            genre: track['genre']?.toString(),
-            artHeaders: const {},
-            extras: {
-              'type': track['type'],
-              'url': track['url'],
-              'isLive': false,
-              'hasLyrics': true,
-            },
-          ),
-        );
-      }).toList();
-
+      _isSettingPlaylist = true;
       final playlistSource = ConcatenatingAudioSource(
         useLazyPreparation: true,
         shuffleOrder: DefaultShuffleOrder(),
-        children: audioSources,
+        children: _buildAudioSources(playlist),
       );
 
-      // 更新状态
-      _currentIndex.value = index;
-      _currentTrack.value = targetTrack;
-
-      // 先加载歌词
-      await _loadLyrics(targetTrack);
-
-      // 设置音频源并指定初始索引
       await _audioPlayer.setAudioSource(
         playlistSource,
         initialIndex: index,
         preload: false,
       );
+      if (requestId != _playbackRequestId) return;
 
-      // 开始播放
-      debugPrint('⏯️ [playPlaylist] 开始播放...');
+      _audioSourceMatchesPlaylist = true;
+      _isSettingPlaylist = false;
+
       await _audioPlayer.play();
-      debugPrint('⏯️ [playPlaylist] 播放已启动');
+      if (requestId != _playbackRequestId) return;
 
-      // 保存状态
       await _saveLastState();
     } catch (e) {
+      if (requestId == _playbackRequestId) {
+        _isSettingPlaylist = false;
+      }
       ErrorReporter.showError('Error in skipToQueueItem: $e');
     }
   }
@@ -1031,6 +1020,7 @@ class AudioService extends GetxService {
   Future<void> toggleShuffle() async {
     try {
       _isShuffleMode.value = !_isShuffleMode.value;
+      _audioSourceMatchesPlaylist = false;
 
       if (_isShuffleMode.value) {
         // 启用随机播放时
@@ -1116,9 +1106,9 @@ class AudioService extends GetxService {
   // 修改播放次数更新方法
   Future<void> _updatePlayCount() async {
     try {
-      if (_currentTrack.value == null) return;
-      print('updatePlayCount: ${_currentTrack.value}');
-      await NetworkService.instance.updateTrackPlayCount(_currentTrack.value!);
+      final track = _currentTrack.value;
+      if (track == null) return;
+      await NetworkService.instance.updateTrackPlayCount(track);
     } catch (e) {
       // 静默处理 - 播放计数是次要功能，不弹 snackbar
       debugPrint('updateTrackPlayCount failed (silent): $e');
@@ -1147,13 +1137,19 @@ class AudioService extends GetxService {
   Future<void> playFMTrack() async {
     if (_isLoadingFMTrack) return;
 
+    final requestId = ++_playbackRequestId;
     _retryFMTimer?.cancel();
     _isLoadingFMTrack = true;
+    _audioSourceMatchesPlaylist = false;
     _lastKnownPosition = Duration.zero;
 
     try {
       await _audioPlayer.pause();
       final track = await NetworkService.instance.getRadioTrack();
+      if (requestId != _playbackRequestId) {
+        _isLoadingFMTrack = false;
+        return;
+      }
 
       _isFMMode.value = true;
 
@@ -1164,7 +1160,8 @@ class AudioService extends GetxService {
       _currentTrack.value = track;
       _nextTrack.value = null;
 
-      await _loadLyrics(track);
+      unawaited(_loadLyrics(track));
+      unawaited(_updateNowPlaying(force: true));
 
       final mediaItem = MediaItem(
         id: '${track['id']}_${track['nId']}',
@@ -1230,6 +1227,7 @@ class AudioService extends GetxService {
     _retryFMTimer?.cancel();
     try {
       _isFMMode.value = false;
+      _audioSourceMatchesPlaylist = false;
       _isHandlingCompletion = true;
       await _audioPlayer.pause();
       await _audioPlayer.stop();
@@ -1245,34 +1243,48 @@ class AudioService extends GetxService {
     }
   }
 
-  // 标记是否已经设置过远程控制（仅 iOS）
-  bool _hasSetupRemoteControl = false;
+  // 更新控制中心信息（普通进度回调默认节流，状态/曲目/跳播变更立即同步）
+  Future<void> _updateNowPlaying({bool force = false}) async {
+    final track = _currentTrack.value;
+    if (track == null) return;
 
-  // 更新控制中心信息
-  Future<void> _updateNowPlaying() async {
-    if (_currentTrack.value == null) return;
+    final trackKey = '${track['id']}_${track['nId']}';
+    final isPlayingNow = _isPlaying.value;
+    final now = DateTime.now();
+
+    if (!force &&
+        _lastNowPlayingTrackKey == trackKey &&
+        _lastNowPlayingPlaying == isPlayingNow &&
+        _lastNowPlayingSyncAt != null &&
+        now.difference(_lastNowPlayingSyncAt!) < const Duration(seconds: 2)) {
+      return;
+    }
+
+    _lastNowPlayingSyncAt = now;
+    _lastNowPlayingTrackKey = trackKey;
+    _lastNowPlayingPlaying = isPlayingNow;
 
     try {
       var platform = MethodChannel(channelName);
       if (Platform.isAndroid) {
         // Android 发送完整信息（毫秒）
         await platform.invokeMethod('updateNowPlaying', {
-          'title': _currentTrack.value!['name'] ?? '',
-          'artist': _currentTrack.value!['artist'] ?? '',
+          'title': track['name'] ?? '',
+          'artist': track['artist'] ?? '',
           'duration': _duration.value.inMilliseconds.toDouble(),
           'currentTime': _position.value.inMilliseconds.toDouble(),
-          'isPlaying': _isPlaying.value,
-          'coverUrl': _currentTrack.value!['cover_url'] ?? '',
+          'isPlaying': isPlayingNow,
+          'coverUrl': track['cover_url'] ?? '',
         });
       } else {
         // iOS 发送完整信息（秒）
         await platform.invokeMethod('updateNowPlaying', {
-          'title': _currentTrack.value!['name'] ?? '',
-          'artist': _currentTrack.value!['artist'] ?? '',
+          'title': track['name'] ?? '',
+          'artist': track['artist'] ?? '',
           'duration': _duration.value.inSeconds.toDouble(),
           'currentTime': _position.value.inSeconds.toDouble(),
-          'isPlaying': _isPlaying.value,
-          'coverUrl': _currentTrack.value!['cover_url'] ?? '',
+          'isPlaying': isPlayingNow,
+          'coverUrl': track['cover_url'] ?? '',
         });
       }
     } catch (e) {
@@ -1289,7 +1301,9 @@ class AudioService extends GetxService {
   }
 
   Future<void> seek(Duration position) async {
+    _position.value = position;
     await _audioPlayer.seek(position);
+    await _updateNowPlaying(force: true);
   }
 
   // 添加启动前台服务的方法

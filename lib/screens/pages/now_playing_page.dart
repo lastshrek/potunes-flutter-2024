@@ -2,7 +2,6 @@ import 'package:flutter/material.dart';
 import 'package:cached_network_image/cached_network_image.dart';
 import 'package:font_awesome_flutter/font_awesome_flutter.dart';
 import 'package:get/get.dart';
-import 'package:palette_generator/palette_generator.dart';
 import '../../services/audio_service.dart';
 import '../../models/lyric_line.dart';
 import '../../widgets/empty_screen.dart';
@@ -13,6 +12,7 @@ import '../../services/user_service.dart';
 import '../../widgets/scrolling_text.dart';
 import '../../utils/dialog_utils.dart';
 import '../../utils/image_headers.dart';
+import '../../utils/cover_palette.dart';
 import '../../widgets/common/current_track_highlight.dart';
 
 class NowPlayingPage extends StatefulWidget {
@@ -160,30 +160,22 @@ class _NowPlayingPageState extends State<NowPlayingPage>
         return;
       }
 
-      // 使用较小的图片尺寸，带超时保护
+      // 使用较小的解码尺寸，量化计算放到后台 isolate
       final imageProvider = ResizeImage(
         CachedNetworkImageProvider(coverUrl,
             headers: getImageHeaders(coverUrl)),
-        width: 100,
-        height: 100,
+        width: 64,
+        height: 64,
       );
 
-      debugPrint('🎨 [extractColors] 调用 PaletteGenerator...');
-      final paletteGenerator = await PaletteGenerator.fromImageProvider(
+      final palette = await extractCoverColors(
         imageProvider,
-        size: const Size(100, 100),
-        maximumColorCount: 8,
-      ).timeout(const Duration(seconds: 8), onTimeout: () {
-        debugPrint('🎨 [extractColors] 超时: $coverUrl');
-        throw TimeoutException('PaletteGenerator timeout');
-      });
-      debugPrint('🎨 [extractColors] PaletteGenerator 完成');
+        targetSize: const Size(64, 64),
+      );
 
       if (!mounted) return;
 
-      final newColor = paletteGenerator.darkMutedColor?.color ??
-          paletteGenerator.dominantColor?.color ??
-          Colors.black;
+      final newColor = palette.preferredBackground ?? Colors.black;
 
       _dominantColor.value = newColor;
       _secondaryColor.value = newColor.withOpacity(0.7);
@@ -475,66 +467,7 @@ class _NowPlayingPageState extends State<NowPlayingPage>
                   ),
                   const SizedBox(height: 20),
                   // 进度条
-                  GetX<AudioService>(
-                    builder: (controller) {
-                      final position = controller.position;
-                      final duration = controller.duration;
-                      if (duration <= Duration.zero) {
-                        return const SizedBox(height: 8);
-                      }
-                      return Column(
-                        children: [
-                          SliderTheme(
-                            data: SliderThemeData(
-                              trackHeight: 2,
-                              thumbShape: const RoundSliderThumbShape(
-                                enabledThumbRadius: 6,
-                              ),
-                              overlayShape: const RoundSliderOverlayShape(
-                                overlayRadius: 12,
-                              ),
-                              activeTrackColor: Colors.white,
-                              inactiveTrackColor: Colors.white24,
-                              thumbColor: Colors.white,
-                              overlayColor: Colors.white24,
-                            ),
-                            child: Slider(
-                              value: position.inMilliseconds.toDouble(),
-                              min: 0,
-                              max: duration.inMilliseconds.toDouble(),
-                              onChanged: (value) {
-                                controller.player.seek(
-                                  Duration(milliseconds: value.toInt()),
-                                );
-                              },
-                            ),
-                          ),
-                          Padding(
-                            padding: const EdgeInsets.symmetric(horizontal: 16),
-                            child: Row(
-                              mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                              children: [
-                                Text(
-                                  _formatDuration(position),
-                                  style: TextStyle(
-                                    color: Colors.grey[400],
-                                    fontSize: 12,
-                                  ),
-                                ),
-                                Text(
-                                  _formatDuration(duration),
-                                  style: TextStyle(
-                                    color: Colors.grey[400],
-                                    fontSize: 12,
-                                  ),
-                                ),
-                              ],
-                            ),
-                          ),
-                        ],
-                      );
-                    },
-                  ),
+                  const _PlayerProgressBar(),
                   const SizedBox(height: 16),
                   // 播放控制
                   _buildControlButtons(controller, isFMMode),
@@ -592,194 +525,162 @@ class _NowPlayingPageState extends State<NowPlayingPage>
     }
 
     // 横屏布局
-    return Row(
-      children: [
-        // 左侧专辑封面
-        Expanded(
-          flex: 1,
-          child: Center(
-            child: ConstrainedBox(
-              constraints: BoxConstraints(
-                maxWidth: MediaQuery.of(context).size.height * 0.7,
-                maxHeight: MediaQuery.of(context).size.height * 0.7,
-              ),
-              child: Hero(
-                tag: 'player_cover',
-                child: Container(
-                  decoration: BoxDecoration(
-                    borderRadius: BorderRadius.circular(8),
-                    boxShadow: [
-                      BoxShadow(
-                        color: Colors.black.withOpacity(0.3),
-                        blurRadius: 16,
-                        offset: const Offset(0, 8),
-                      ),
-                    ],
-                  ),
-                  child: ClipRRect(
-                    borderRadius: BorderRadius.circular(8),
-                    child: CachedNetworkImage(
-                      key: ValueKey(track['cover_url'] ?? ''),
-                      imageUrl: track['cover_url'] ?? '',
-                      httpHeaders: getImageHeaders(track['cover_url'] ?? ''),
-                      fit: BoxFit.cover,
-                      placeholder: (context, url) => Container(
-                        color: Colors.grey[900],
-                        child: const Center(
-                          child: CircularProgressIndicator(),
+    return SafeArea(
+      top: true,
+      bottom: true,
+      child: Row(
+        children: [
+          // 左侧专辑封面
+          Expanded(
+            flex: 5,
+            child: LayoutBuilder(
+              builder: (context, constraints) {
+                final coverSize = math
+                    .min(
+                      constraints.maxWidth * 0.8,
+                      constraints.maxHeight * 0.84,
+                    )
+                    .clamp(120.0, 420.0);
+
+                return Center(
+                  child: SizedBox(
+                    width: coverSize,
+                    height: coverSize,
+                    child: Hero(
+                      tag: 'player_cover',
+                      child: Container(
+                        decoration: BoxDecoration(
+                          borderRadius: BorderRadius.circular(8),
+                          boxShadow: [
+                            BoxShadow(
+                              color: Colors.black.withValues(alpha: 0.3),
+                              blurRadius: 16,
+                              offset: const Offset(0, 8),
+                            ),
+                          ],
                         ),
-                      ),
-                      errorWidget: (context, url, error) => Container(
-                        color: Colors.grey[900],
-                        child: const Icon(Icons.error),
+                        child: ClipRRect(
+                          borderRadius: BorderRadius.circular(8),
+                          child: CachedNetworkImage(
+                            key: ValueKey(track['cover_url'] ?? ''),
+                            imageUrl: track['cover_url'] ?? '',
+                            httpHeaders:
+                                getImageHeaders(track['cover_url'] ?? ''),
+                            fit: BoxFit.cover,
+                            placeholder: (context, url) => Container(
+                              color: Colors.grey[900],
+                              child: const Center(
+                                child: CircularProgressIndicator(),
+                              ),
+                            ),
+                            errorWidget: (context, url, error) => Container(
+                              color: Colors.grey[900],
+                              child: const Icon(Icons.error),
+                            ),
+                          ),
+                        ),
                       ),
                     ),
                   ),
-                ),
-              ),
+                );
+              },
             ),
           ),
-        ),
-        // 右侧歌曲信息和控制部分
-        Expanded(
-          flex: 1,
-          child: Padding(
-            padding: EdgeInsets.only(
-              left: 32.0,
-              right: 32.0,
-              bottom: bottomPadding + 15.0,
-            ),
-            child: Column(
-              mainAxisAlignment: MainAxisAlignment.center,
-              children: [
-                // 歌曲标题
-                ScrollingText(
-                  title: track['name'] ?? 'Unknown',
-                  subtitle:
-                      '${track['artist'] ?? 'Unknown Artist'} • ${track['album'] ?? 'Unknown Album'}',
-                  titleStyle: const TextStyle(
-                    color: Colors.white,
-                    fontSize: 24,
-                    fontWeight: FontWeight.bold,
-                  ),
-                  subtitleStyle: TextStyle(
-                    color: Colors.white.withOpacity(0.7),
-                    fontSize: 16,
-                  ),
-                  width:
-                      MediaQuery.of(context).size.width * 0.4, // 根据可用宽度调整文本宽度
-                ),
-                const SizedBox(height: 20),
-                // 进度条
-                GetX<AudioService>(
-                  builder: (controller) {
-                    final position = controller.position;
-                    final duration = controller.duration;
-                    return Column(
+          // 右侧歌曲信息和控制部分
+          Expanded(
+            flex: 6,
+            child: LayoutBuilder(
+              builder: (context, constraints) {
+                final isCompactHeight = constraints.maxHeight < 300;
+                final verticalGap = isCompactHeight ? 10.0 : 16.0;
+                final textWidth =
+                    (constraints.maxWidth - 48).clamp(160.0, 520.0);
+
+                return Center(
+                  child: SingleChildScrollView(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 24.0,
+                      vertical: 8.0,
+                    ),
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      mainAxisAlignment: MainAxisAlignment.center,
                       children: [
-                        SliderTheme(
-                          data: SliderThemeData(
-                            trackHeight: 2,
-                            thumbShape: const RoundSliderThumbShape(
-                              enabledThumbRadius: 6,
-                            ),
-                            overlayShape: const RoundSliderOverlayShape(
-                              overlayRadius: 12,
-                            ),
-                            activeTrackColor: Colors.white,
-                            inactiveTrackColor: Colors.white24,
-                            thumbColor: Colors.white,
-                            overlayColor: Colors.white24,
+                        ScrollingText(
+                          title: track['name'] ?? 'Unknown',
+                          subtitle:
+                              '${track['artist'] ?? 'Unknown Artist'} • ${track['album'] ?? 'Unknown Album'}',
+                          titleStyle: TextStyle(
+                            color: Colors.white,
+                            fontSize: isCompactHeight ? 20 : 24,
+                            fontWeight: FontWeight.bold,
                           ),
-                          child: Slider(
-                            value: position.inMilliseconds.toDouble(),
-                            min: 0,
-                            max: duration.inMilliseconds.toDouble(),
-                            onChanged: (value) {
-                              controller.player.seek(
-                                Duration(milliseconds: value.toInt()),
-                              );
-                            },
+                          subtitleStyle: TextStyle(
+                            color: Colors.white.withValues(alpha: 0.7),
+                            fontSize: isCompactHeight ? 14 : 16,
                           ),
+                          width: textWidth,
                         ),
-                        Padding(
-                          padding: const EdgeInsets.symmetric(horizontal: 16),
-                          child: Row(
-                            mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                            children: [
-                              Text(
-                                _formatDuration(position),
-                                style: TextStyle(
-                                  color: Colors.grey[400],
-                                  fontSize: 12,
-                                ),
-                              ),
-                              Text(
-                                _formatDuration(duration),
-                                style: TextStyle(
-                                  color: Colors.grey[400],
-                                  fontSize: 12,
-                                ),
-                              ),
-                            ],
-                          ),
-                        ),
-                      ],
-                    );
-                  },
-                ),
-                const SizedBox(height: 16),
-                // 播放控制
-                _buildControlButtons(controller, isFMMode),
-                const SizedBox(height: 16),
-                // Coming Up Next 容器
-                if (!isFMMode)
-                  GestureDetector(
-                    onTap: _showPlaylistSheet,
-                    child: Center(
-                      child: ClipRRect(
-                        borderRadius: BorderRadius.circular(12),
-                        child: BackdropFilter(
-                          filter: ImageFilter.blur(sigmaX: 10, sigmaY: 10),
-                          child: Container(
-                            height: 40,
-                            width: 160,
-                            decoration: BoxDecoration(
-                              gradient: LinearGradient(
-                                begin: Alignment.topLeft,
-                                end: Alignment.bottomRight,
-                                colors: [
-                                  Colors.black.withOpacity(0.5),
-                                  Colors.black.withOpacity(0.3),
-                                ],
-                              ),
-                              borderRadius: BorderRadius.circular(12),
-                              border: Border.all(
-                                color: Colors.white.withOpacity(0.1),
-                                width: 0.5,
-                              ),
-                            ),
+                        SizedBox(height: verticalGap),
+                        const _PlayerProgressBar(),
+                        SizedBox(height: verticalGap),
+                        _buildControlButtons(controller, isFMMode),
+                        if (!isFMMode) ...[
+                          SizedBox(height: verticalGap),
+                          GestureDetector(
+                            onTap: _showPlaylistSheet,
                             child: Center(
-                              child: Text(
-                                'Coming Up Next',
-                                style: TextStyle(
-                                  color: Colors.white.withOpacity(0.8),
-                                  fontSize: 14,
-                                  fontWeight: FontWeight.w500,
-                                  letterSpacing: 0.5,
+                              child: ClipRRect(
+                                borderRadius: BorderRadius.circular(12),
+                                child: BackdropFilter(
+                                  filter:
+                                      ImageFilter.blur(sigmaX: 10, sigmaY: 10),
+                                  child: Container(
+                                    height: 38,
+                                    width: 160,
+                                    decoration: BoxDecoration(
+                                      gradient: LinearGradient(
+                                        begin: Alignment.topLeft,
+                                        end: Alignment.bottomRight,
+                                        colors: [
+                                          Colors.black.withValues(alpha: 0.5),
+                                          Colors.black.withValues(alpha: 0.3),
+                                        ],
+                                      ),
+                                      borderRadius: BorderRadius.circular(12),
+                                      border: Border.all(
+                                        color:
+                                            Colors.white.withValues(alpha: 0.1),
+                                        width: 0.5,
+                                      ),
+                                    ),
+                                    child: Center(
+                                      child: Text(
+                                        'Coming Up Next',
+                                        style: TextStyle(
+                                          color: Colors.white
+                                              .withValues(alpha: 0.8),
+                                          fontSize: 14,
+                                          fontWeight: FontWeight.w500,
+                                          letterSpacing: 0.5,
+                                        ),
+                                      ),
+                                    ),
+                                  ),
                                 ),
                               ),
                             ),
                           ),
-                        ),
-                      ),
+                        ],
+                      ],
                     ),
                   ),
-              ],
+                );
+              },
             ),
           ),
-        ),
-      ],
+        ],
+      ),
     );
   }
 
@@ -911,7 +812,8 @@ class _NowPlayingPageState extends State<NowPlayingPage>
                   child: Column(
                     mainAxisSize: MainAxisSize.min,
                     children: [
-                      _buildControlButtons(AudioService.to, false),
+                      _buildControlButtons(
+                          AudioService.to, AudioService.to.isFMMode),
                       SizedBox(height: bottomPadding + 8),
                     ],
                   ),
@@ -920,13 +822,6 @@ class _NowPlayingPageState extends State<NowPlayingPage>
         ],
       ),
     );
-  }
-
-  String _formatDuration(Duration duration) {
-    String twoDigits(int n) => n.toString().padLeft(2, '0');
-    final minutes = twoDigits(duration.inMinutes.remainder(60));
-    final seconds = twoDigits(duration.inSeconds.remainder(60));
-    return '$minutes:$seconds';
   }
 
   Widget _buildLyricLine(LyricLine line, bool isCurrentLine, {
@@ -1354,5 +1249,101 @@ class _NowPlayingPageState extends State<NowPlayingPage>
         ),
       ],
     );
+  }
+}
+
+class _PlayerProgressBar extends StatefulWidget {
+  const _PlayerProgressBar();
+
+  @override
+  State<_PlayerProgressBar> createState() => _PlayerProgressBarState();
+}
+
+class _PlayerProgressBarState extends State<_PlayerProgressBar> {
+  bool _isDragging = false;
+  double _dragValueMs = 0.0;
+
+  String _formatDuration(Duration duration) {
+    String twoDigits(int n) => n.toString().padLeft(2, '0');
+    final minutes = twoDigits(duration.inMinutes.remainder(60));
+    final seconds = twoDigits(duration.inSeconds.remainder(60));
+    return '$minutes:$seconds';
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Obx(() {
+      final controller = AudioService.to;
+      final duration = controller.duration;
+      if (duration <= Duration.zero) {
+        return const SizedBox(height: 8);
+      }
+
+      final maxMs = duration.inMilliseconds.toDouble();
+      final currentMs = _isDragging
+          ? _dragValueMs.clamp(0.0, maxMs)
+          : controller.position.inMilliseconds.toDouble().clamp(0.0, maxMs);
+      final displayPosition = Duration(milliseconds: currentMs.round());
+
+      return Column(
+        children: [
+          SliderTheme(
+            data: const SliderThemeData(
+              trackHeight: 2,
+              thumbShape: RoundSliderThumbShape(enabledThumbRadius: 6),
+              overlayShape: RoundSliderOverlayShape(overlayRadius: 12),
+              activeTrackColor: Colors.white,
+              inactiveTrackColor: Colors.white24,
+              thumbColor: Colors.white,
+              overlayColor: Colors.white24,
+            ),
+            child: Slider(
+              value: currentMs,
+              min: 0,
+              max: maxMs,
+              onChangeStart: (value) {
+                setState(() {
+                  _isDragging = true;
+                  _dragValueMs = value;
+                });
+              },
+              onChanged: (value) {
+                setState(() {
+                  _dragValueMs = value;
+                });
+              },
+              onChangeEnd: (value) {
+                setState(() {
+                  _isDragging = false;
+                });
+                controller.seek(Duration(milliseconds: value.round()));
+              },
+            ),
+          ),
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 16),
+            child: Row(
+              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+              children: [
+                Text(
+                  _formatDuration(displayPosition),
+                  style: TextStyle(
+                    color: Colors.grey[400],
+                    fontSize: 12,
+                  ),
+                ),
+                Text(
+                  _formatDuration(duration),
+                  style: TextStyle(
+                    color: Colors.grey[400],
+                    fontSize: 12,
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ],
+      );
+    });
   }
 }

@@ -27,12 +27,18 @@ class HomePage extends StatefulWidget {
 class _HomePageState extends State<HomePage> {
   late final HomeController controller;
   List<Map<String, dynamic>> get collections => controller.collections;
-  int _swiperIndex = 0;
+  final ValueNotifier<int> _swiperIndex = ValueNotifier<int>(0);
 
   @override
   void initState() {
     super.initState();
     controller = Get.find<HomeController>();
+  }
+
+  @override
+  void dispose() {
+    _swiperIndex.dispose();
+    super.dispose();
   }
 
   Future<void> _openSettings() async {
@@ -348,6 +354,7 @@ class _HomePageState extends State<HomePage> {
 
   Widget _buildCollectionsSection(BuildContext context) {
     final collections = controller.collections;
+    final showSkeleton = controller.isRefreshing && collections.isEmpty;
 
     return Column(
       children: [
@@ -357,7 +364,7 @@ class _HomePageState extends State<HomePage> {
             mainAxisAlignment: MainAxisAlignment.spaceBetween,
             crossAxisAlignment: CrossAxisAlignment.center,
             children: [
-              controller.isRefreshing
+              showSkeleton
                   ? const SkeletonLoading(width: 100, height: 18)
                   : const Text(
                       'Collections',
@@ -370,7 +377,7 @@ class _HomePageState extends State<HomePage> {
               SizedBox(
                 width: 24,
                 height: 24,
-                child: controller.isRefreshing
+                child: showSkeleton
                     ? const SkeletonLoading(width: 24, height: 24)
                     : IconButton(
                         icon: const Icon(
@@ -399,9 +406,9 @@ class _HomePageState extends State<HomePage> {
                 child: ListView.builder(
                   padding: const EdgeInsets.symmetric(horizontal: 16),
                   scrollDirection: Axis.horizontal,
-                  itemCount: controller.isRefreshing ? 3 : collections.length,
+                  itemCount: showSkeleton ? 3 : collections.length,
                   itemBuilder: (context, index) {
-                    if (controller.isRefreshing) {
+                    if (showSkeleton) {
                       return Container(
                         width: 298,
                         margin: const EdgeInsets.only(right: 12),
@@ -424,7 +431,7 @@ class _HomePageState extends State<HomePage> {
                     Expanded(
                       child: Padding(
                         padding: const EdgeInsets.symmetric(horizontal: 16),
-                        child: controller.isRefreshing
+                        child: showSkeleton
                             ? const SkeletonLoading()
                             : Swiper(
                                 itemBuilder: (context, index) {
@@ -437,14 +444,17 @@ class _HomePageState extends State<HomePage> {
                                 viewportFraction: 0.92,
                                 scale: 0.95,
                                 onIndexChanged: (index) {
-                                  setState(() => _swiperIndex = index);
+                                  _swiperIndex.value = index;
                                 },
                               ),
                       ),
                     ),
                     const SizedBox(height: 8),
                     if (collections.isNotEmpty)
-                      Obx(() => Row(
+                      ValueListenableBuilder<int>(
+                        valueListenable: _swiperIndex,
+                        builder: (context, currentIndex, _) {
+                          return Row(
                             mainAxisAlignment: MainAxisAlignment.center,
                             children: List.generate(
                               collections.length,
@@ -452,20 +462,19 @@ class _HomePageState extends State<HomePage> {
                                 duration: const Duration(milliseconds: 300),
                                 margin:
                                     const EdgeInsets.symmetric(horizontal: 3),
-                                width: _swiperIndex == index
-                                    ? 20
-                                    : 8,
+                                width: currentIndex == index ? 20 : 8,
                                 height: 8,
                                 decoration: BoxDecoration(
                                   borderRadius: BorderRadius.circular(4),
-                                  color:
-                                      _swiperIndex == index
-                                          ? Colors.white.withValues(alpha: 0.9)
-                                          : Colors.white.withValues(alpha: 0.3),
+                                  color: currentIndex == index
+                                      ? Colors.white.withValues(alpha: 0.9)
+                                      : Colors.white.withValues(alpha: 0.3),
                                 ),
                               ),
                             ),
-                          )),
+                          );
+                        },
+                      ),
                   ],
                 ),
               );

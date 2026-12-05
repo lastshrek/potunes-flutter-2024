@@ -4,6 +4,7 @@ import 'package:shimmer/shimmer.dart';
 import '../../controllers/search_controller.dart';
 import '../../services/audio_service.dart';
 import '../../widgets/common/track_list_item.dart';
+import '../../widgets/mini_player.dart';
 import '../../widgets/song_options_sheet.dart';
 import '../../screens/pages/add_to_playlist_page.dart';
 
@@ -15,10 +16,12 @@ class SearchPage extends GetView<MusicSearchController> {
     return Scaffold(
       backgroundColor: Colors.black,
       body: SafeArea(
+        bottom: false,
         child: Column(
           children: [
             _buildSearchBar(),
             Expanded(child: _buildBody()),
+            const MiniPlayer(isAboveBottomBar: false),
           ],
         ),
       ),
@@ -210,20 +213,11 @@ class SearchPage extends GetView<MusicSearchController> {
 
   Widget _buildResultsList() {
     final audioService = Get.find<AudioService>();
-    final scrollController = ScrollController();
-
-    scrollController.addListener(() {
-      if (scrollController.position.pixels >=
-          scrollController.position.maxScrollExtent - 200) {
-        controller.loadMore();
-      }
-    });
 
     return NotificationListener<ScrollNotification>(
       onNotification: (notification) {
-        if (notification is ScrollEndNotification &&
-            notification.metrics.pixels >=
-                notification.metrics.maxScrollExtent - 200) {
+        if (notification.metrics.pixels >=
+            notification.metrics.maxScrollExtent - 200) {
           controller.loadMore();
         }
         return false;
@@ -231,7 +225,6 @@ class SearchPage extends GetView<MusicSearchController> {
       child: Obx(() {
         final items = controller.tracks;
         return ListView.builder(
-          controller: scrollController,
           itemCount: items.length + (controller.isLoadingMore.value ? 1 : 0),
           itemBuilder: (context, index) {
             if (index == items.length) {

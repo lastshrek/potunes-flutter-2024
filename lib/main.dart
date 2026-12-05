@@ -79,6 +79,13 @@ Future<void> main() async {
   PaintingBinding.instance.imageCache.maximumSizeBytes =
       50 * 1024 * 1024; // 限制缓存大小为50MB
 
+  await SystemChrome.setPreferredOrientations([
+    DeviceOrientation.portraitUp,
+    DeviceOrientation.portraitDown,
+    DeviceOrientation.landscapeLeft,
+    DeviceOrientation.landscapeRight,
+  ]);
+
   Get.put<RouteObserver<Route<dynamic>>>(RouteObserver<Route<dynamic>>());
 
   runApp(GetMaterialApp(
@@ -98,7 +105,7 @@ Future<void> main() async {
       cardColor: Colors.black87,
       pageTransitionsTheme: const PageTransitionsTheme(
         builders: {
-          TargetPlatform.android: CupertinoPageTransitionsBuilder(),
+          TargetPlatform.android: ZoomPageTransitionsBuilder(),
           TargetPlatform.iOS: CupertinoPageTransitionsBuilder(),
         },
       ),
@@ -133,29 +140,7 @@ Future<void> main() async {
         ),
       );
     },
-    home: FutureBuilder(
-      future: Future.wait([
-        Future.delayed(const Duration(milliseconds: 500)),
-        SystemChrome.setPreferredOrientations([
-          DeviceOrientation.portraitUp,
-          DeviceOrientation.portraitDown,
-          DeviceOrientation.landscapeLeft,
-          DeviceOrientation.landscapeRight,
-        ]),
-      ]),
-      builder: (context, snapshot) {
-        if (snapshot.connectionState == ConnectionState.done) {
-          return const HomeScreen();
-        }
-        return const Scaffold(
-          backgroundColor: Colors.black,
-          body: Center(
-            child: CircularProgressIndicator(),
-          ),
-        );
-      },
-    ),
-    defaultTransition: Transition.cupertino,
+    home: const HomeScreen(),
     transitionDuration: const Duration(milliseconds: 300),
     initialBinding: InitialBinding(),
     getPages: AppPages.pages,

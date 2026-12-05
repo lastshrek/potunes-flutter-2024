@@ -1,8 +1,5 @@
 import 'dart:async';
-import 'dart:ui';
-import 'package:http/http.dart' as http;
 import 'package:flutter/foundation.dart';
-import 'package:palette_generator/palette_generator.dart';
 import 'package:font_awesome_flutter/font_awesome_flutter.dart';
 import 'package:get/get.dart';
 import 'package:flutter/services.dart';
@@ -19,6 +16,7 @@ import '../../widgets/song_options_sheet.dart';
 import '../../screens/pages/add_to_playlist_page.dart';
 import '../../widgets/common/track_list_item.dart';
 import '../../utils/image_headers.dart';
+import '../../utils/cover_palette.dart';
 
 extension ColorExtension on Color {
   Color darken([double amount = 0.1]) {
@@ -85,21 +83,9 @@ class _PlaylistPageState extends State<PlaylistPage>
   final _colorNotifier = ValueNotifier<Color>(Colors.black);
   Timer? _colorAnimationTimer;
 
-  // 缓存 MediaQuery 的值
-  late final double _screenWidth = MediaQuery.of(context).size.width;
-
-  // 缓存计算值
-  late final double _imageSize = _screenWidth * 0.7;
-
-  // 使用 const 构造器优化性能
-  static const _placeholderIcon = Icon(Icons.music_note, color: Colors.white54);
-  static const _errorIcon = Icon(Icons.music_note, color: Colors.white54);
-  static const _boxColor = Color(0xff161616);
-
   // 添加常量组件
   static const _divider = SizedBox(height: 12);
   static const _smallDivider = SizedBox(height: 4);
-  static const _horizontalDivider = SizedBox(width: 8);
 
   // 缓存 track 列表的元信息样式 - 滚动时不再重复创建 TextStyle
   // Colors.grey[400] 的 const 等价值
@@ -224,14 +210,15 @@ class _PlaylistPageState extends State<PlaylistPage>
 
   // 优化滚动监听器
   void _onScroll() {
-    if (!_scrollController.hasClients) return;
+    if (!_scrollController.hasClients || !mounted) return;
     final double offset = _scrollController.offset;
-    final double delayHeight = 90.0;
+    const double delayHeight = 90.0;
+    final double imageSize = MediaQuery.sizeOf(context).width * 0.7;
 
     // 只在必要时更新值
     final double newOpacity = offset <= 0
         ? 0.0
-        : ((offset - delayHeight) / _imageSize).clamp(0.0, 1.0);
+        : ((offset - delayHeight) / imageSize).clamp(0.0, 1.0);
     if ((_bgOpacity.value - newOpacity).abs() > 0.01) {
       _bgOpacity.value = newOpacity;
     }
@@ -299,8 +286,7 @@ class _PlaylistPageState extends State<PlaylistPage>
       if (!mounted) return;
 
       if (kDebugMode) {
-        print('获取到响应数据：');
-        print('Response: $response');
+        debugPrint('歌单详情返回，曲目数: ${(response['tracks'] as List?)?.length ?? 0}');
       }
 
       // 从正确的路径获取 tracks
@@ -419,30 +405,25 @@ class _PlaylistPageState extends State<PlaylistPage>
         return;
       }
 
-      // 使用较小的图片尺寸
+      // 推迟到首帧之后，避免冷启动进页面时与音源加载争抢资源
+      await WidgetsBinding.instance.endOfFrame;
+      if (!mounted) return;
+
+      // 使用较小的解码尺寸，量化计算由 compute() 放到后台 isolate
       final imageProvider = ResizeImage(
         CachedNetworkImageProvider(nonNullCoverUrl,
             headers: getImageHeaders(nonNullCoverUrl)),
-        width: 100,
-        height: 100,
+        width: 64,
+        height: 64,
       );
 
-      // 封面 URL 为空时跳过
-      if (nonNullCoverUrl.isEmpty) return;
-      final paletteGenerator = await PaletteGenerator.fromImageProvider(
+      final palette = await extractCoverColors(
         imageProvider,
-        size: const Size(100, 100),
-        maximumColorCount: 8,
-      ).timeout(const Duration(seconds: 8), onTimeout: () {
-        debugPrint('PaletteGenerator timeout');
-        throw TimeoutException('PaletteGenerator timeout');
-      });
+        targetSize: const Size(64, 64),
+      );
+      final newColor = palette.preferredBackground ?? Colors.black;
 
       if (!mounted) return;
-
-      final newColor = paletteGenerator.darkMutedColor?.color ??
-          paletteGenerator.dominantColor?.color ??
-          Colors.black;
 
       setState(() {
         dominantColor = newColor;
@@ -503,20 +484,6 @@ class _PlaylistPageState extends State<PlaylistPage>
     _colorAnimationTimer = Timer(Duration.zero, updateColor);
   }
 
-  // 修改图片加载方法
-  static Future<Uint8List> _loadImageData(String url) async {
-    try {
-      final response = await http.get(Uri.parse(url));
-      if (response.statusCode == 200) {
-        return response.bodyBytes;
-      }
-      throw Exception('Failed to load image');
-    } catch (e) {
-      print('Error loading image data: $e');
-      rethrow;
-    }
-  }
-
   @override
   Widget build(BuildContext context) {
     super.build(context);
@@ -530,293 +497,176 @@ class _PlaylistPageState extends State<PlaylistPage>
     }
 
     final isLandscape =
-        MediaQuery.of(context).orientation == Orientation.landscape;
+        MediaQuery.orientationOf(context) == Orientation.landscape;
 
-    if (isLandscape) {
-      return WillPopScope(
-        onWillPop: () async {
-          _handlePopBack();
-          return true;
-        },
-        child: Scaffold(
-          backgroundColor: Colors.transparent,
-          body: ValueListenableBuilder<Color>(
-            valueListenable: _colorNotifier,
-            builder: (context, color, child) {
-              return Container(
-                decoration: BoxDecoration(
-                  gradient: LinearGradient(
-                    begin: Alignment.topCenter,
-                    end: Alignment.bottomCenter,
-                    colors: [
-                      color.withOpacity(0.95), // 顶部更不透明
-                      color.withOpacity(0.7), // 中间过渡色更深
-                      const Color(0xff161616), // 底部保持黑色
-                    ],
-                    stops: const [0.0, 0.3, 1.0],
-                  ),
-                ),
-                child: Stack(
-                  children: [
-                    // 主内容
-                    child!,
+    return PopScope(
+      canPop: true,
+      child: Scaffold(
+        backgroundColor: Colors.transparent,
+        body: ValueListenableBuilder<Color>(
+          valueListenable: _colorNotifier,
+          builder: (context, color, child) {
+            return Container(
+              decoration: BoxDecoration(
+                gradient: LinearGradient(
+                  begin: Alignment.topCenter,
+                  end: Alignment.bottomCenter,
+                  colors: [
+                    color.withValues(alpha: 0.95),
+                    color.withValues(alpha: 0.7),
+                    const Color(0xff161616),
                   ],
+                  stops: const [0.0, 0.3, 1.0],
                 ),
-              );
-            },
-            child: GestureDetector(
-              onHorizontalDragEnd: (details) {
-                if (details.primaryVelocity! > 0) {
-                  Navigator.of(context).pop();
-                }
-              },
-              child: Stack(
-                children: [
-                  Row(
-                    children: [
-                      Expanded(
-                        flex: 5,
-                        child: LayoutBuilder(
-                          builder: (context, constraints) {
-                            final miniPlayerHeight = 80.0;
-                            final topPadding =
-                                MediaQuery.of(context).padding.top;
-                            final bottomPadding = 16.0;
-                            final availableHeight = constraints.maxHeight -
-                                miniPlayerHeight -
-                                topPadding -
-                                bottomPadding;
-
-                            // 减小 coverSize 的比例，为底部留出更多空间
-                            final coverSize = widget.isFromCollections
-                                ? availableHeight * 0.4 // collections 的封面高度比例降低
-                                : availableHeight * 0.5; // 普通封面也降低比例
-                            final infoSize = availableHeight * 0.3; // 减小信息区域
-                            final spacing = availableHeight * 0.1;
-
-                            return CustomScrollView(
-                              controller: _landscapeLeftController,
-                              physics: const ClampingScrollPhysics(),
-                              slivers: [
-                                SliverAppBar(
-                                  backgroundColor: Colors.transparent,
-                                  pinned: true,
-                                  expandedHeight: 0,
-                                  leading: IconButton(
-                                    icon: const Icon(
-                                      Icons.arrow_back,
-                                      color: Colors.white,
-                                      size: 24,
-                                    ),
-                                    onPressed: _handlePopBack,
-                                  ),
-                                  systemOverlayStyle:
-                                      const SystemUiOverlayStyle(
-                                    statusBarColor: Colors.transparent,
-                                    statusBarIconBrightness: Brightness.light,
-                                    systemNavigationBarColor:
-                                        Colors.transparent,
-                                    systemNavigationBarIconBrightness:
-                                        Brightness.light,
-                                  ),
-                                ),
-                                SliverToBoxAdapter(
-                                  child: Padding(
-                                    padding: const EdgeInsets.all(24.0),
-                                    child: Column(
-                                      crossAxisAlignment:
-                                          CrossAxisAlignment.start,
-                                      children: [
-                                        // 专辑封面
-                                        SizedBox(
-                                          height: coverSize,
-                                          width: constraints.maxWidth,
-                                          child: Center(
-                                            child: AspectRatio(
-                                              aspectRatio:
-                                                  widget.isFromCollections
-                                                      ? 32 / 15
-                                                      : 1,
-                                              child: Container(
-                                                width:
-                                                    constraints.maxWidth * 0.9,
-                                                height: widget.isFromCollections
-                                                    ? (constraints.maxWidth *
-                                                        0.9 *
-                                                        15 /
-                                                        32)
-                                                    : constraints.maxWidth *
-                                                        0.9,
-                                                decoration: BoxDecoration(
-                                                  borderRadius:
-                                                      BorderRadius.circular(
-                                                          8.0),
-                                                  color:
-                                                      const Color(0xff161616),
-                                                  boxShadow: [
-                                                    BoxShadow(
-                                                      color: Colors.black
-                                                          .withOpacity(0.2),
-                                                      blurRadius: 8,
-                                                      offset:
-                                                          const Offset(0, 4),
-                                                    ),
-                                                  ],
-                                                ),
-                                                child: ClipRRect(
-                                                  borderRadius:
-                                                      BorderRadius.circular(
-                                                          8.0),
-                                                  child: Center(
-                                                    child: CachedImage(
-                                                      url: widget.playlist[
-                                                              'cover'] ??
-                                                          '',
-                                                      width:
-                                                          constraints.maxWidth *
-                                                              0.9,
-                                                      height: widget
-                                                              .isFromCollections
-                                                          ? (constraints
-                                                                  .maxWidth *
-                                                              0.9 *
-                                                              15 /
-                                                              32)
-                                                          : constraints
-                                                                  .maxWidth *
-                                                              0.9,
-                                                      fit: widget
-                                                              .isFromCollections
-                                                          ? BoxFit.fitWidth
-                                                          : BoxFit.cover,
-                                                    ),
-                                                  ),
-                                                ),
-                                              ),
-                                            ),
-                                          ),
-                                        ),
-                                        // 间距
-                                        SizedBox(height: spacing * 0.5),
-                                        // 播放列表信息
-                                        SizedBox(
-                                          height: infoSize,
-                                          child: SingleChildScrollView(
-                                            // 添加滚动支持
-                                            child: _buildPlaylistHeader(),
-                                          ),
-                                        ),
-                                      ],
-                                    ),
-                                  ),
-                                ),
-                                // 增加底部空间
-                                SliverToBoxAdapter(
-                                  child: SizedBox(
-                                      height: miniPlayerHeight +
-                                          bottomPadding +
-                                          32), // 增加更多底部间距
-                                ),
-                              ],
-                            );
-                          },
-                        ),
-                      ),
-                      Expanded(
-                        flex: 5,
-                        child: LayoutBuilder(
-                          builder: (context, constraints) {
-                            final miniPlayerHeight = 80.0;
-
-                            return CustomScrollView(
-                              controller: _landscapeRightController,
-                              physics: const BouncingScrollPhysics(),
-                              slivers: [
-                                const SliverAppBar(
-                                  backgroundColor: Colors.transparent,
-                                  pinned: true,
-                                  expandedHeight: 0,
-                                  toolbarHeight: 0,
-                                ),
-                                _buildTrackList(),
-                                SliverToBoxAdapter(
-                                  child:
-                                      SizedBox(height: miniPlayerHeight + 16),
-                                ),
-                              ],
-                            );
-                          },
-                        ),
-                      ),
-                    ],
-                  ),
-                  const Positioned(
-                    left: 0,
-                    right: 0,
-                    bottom: 0,
-                    child: MiniPlayer(isAboveBottomBar: false),
-                  ),
-                ],
               ),
-            ),
+              child: child,
+            );
+          },
+          child: Column(
+            children: [
+              Expanded(
+                child: isLandscape
+                    ? _buildLandscapeContent(context)
+                    : _buildPortraitContent(context),
+              ),
+              const MiniPlayer(isAboveBottomBar: false),
+            ],
           ),
         ),
-      );
-    } else {
-      return WillPopScope(
-        onWillPop: () async {
-          _handlePopBack();
-          return true;
-        },
-        child: Scaffold(
-          backgroundColor: Colors.transparent,
-          body: ValueListenableBuilder<Color>(
-            valueListenable: _colorNotifier,
-            builder: (context, color, child) {
-              return Container(
-                decoration: BoxDecoration(
-                  gradient: LinearGradient(
-                    begin: Alignment.topCenter,
-                    end: Alignment.bottomCenter,
-                    colors: [
-                      color.withOpacity(0.95),
-                      color.withOpacity(0.7),
-                      const Color(0xff161616),
-                    ],
-                    stops: const [0.0, 0.3, 1.0],
-                  ),
-                ),
-                child: SafeArea(
-                  top: false,
-                  bottom: false,
-                  child: Column(
-                    children: [
-                      Expanded(
-                        child: CustomScrollView(
-                          controller: _scrollController,
-                          physics: const BouncingScrollPhysics(),
-                          slivers: [
-                            _buildSliverAppBar(),
-                            SliverToBoxAdapter(
-                              child: _buildPlaylistHeader(),
+      ),
+    );
+  }
+
+  Widget _buildPortraitContent(BuildContext context) {
+    return CustomScrollView(
+      controller: _scrollController,
+      physics: const BouncingScrollPhysics(),
+      slivers: [
+        _buildSliverAppBar(),
+        SliverToBoxAdapter(
+          child: _buildPlaylistHeader(),
+        ),
+        _buildTrackList(),
+        const SliverToBoxAdapter(
+          child: SizedBox(height: 32),
+        ),
+      ],
+    );
+  }
+
+  Widget _buildLandscapeContent(BuildContext context) {
+    return SafeArea(
+      bottom: false,
+      child: Row(
+        children: [
+          Expanded(
+            flex: 4,
+            child: LayoutBuilder(
+              builder: (context, constraints) {
+                final maxCoverWidth =
+                    (constraints.maxWidth - 32).clamp(80.0, 320.0);
+                final maxCoverHeight =
+                    (constraints.maxHeight * 0.44).clamp(72.0, 240.0);
+                final double coverWidth;
+                final double coverHeight;
+                if (widget.isFromCollections) {
+                  final candidateWidth =
+                      math.min(maxCoverWidth, maxCoverHeight * 32 / 15);
+                  coverWidth = candidateWidth;
+                  coverHeight = candidateWidth * 15 / 32;
+                } else {
+                  final side = math.min(maxCoverWidth * 0.85, maxCoverHeight);
+                  coverWidth = side;
+                  coverHeight = side;
+                }
+
+                return Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    Align(
+                      alignment: Alignment.centerLeft,
+                      child: IconButton(
+                        icon: const Icon(
+                          Icons.arrow_back,
+                          color: Colors.white,
+                          size: 24,
+                        ),
+                        onPressed: _handlePopBack,
+                      ),
+                    ),
+                    Expanded(
+                      child: SingleChildScrollView(
+                        controller: _landscapeLeftController,
+                        physics: const ClampingScrollPhysics(),
+                        padding: const EdgeInsets.fromLTRB(16, 4, 16, 16),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Center(
+                              child: Container(
+                                width: coverWidth,
+                                height: coverHeight,
+                                decoration: BoxDecoration(
+                                  borderRadius: BorderRadius.circular(8.0),
+                                  color: const Color(0xff161616),
+                                  boxShadow: [
+                                    BoxShadow(
+                                      color: Colors.black.withValues(alpha: 0.25),
+                                      blurRadius: 10,
+                                      offset: const Offset(0, 4),
+                                    ),
+                                  ],
+                                ),
+                                child: ClipRRect(
+                                  borderRadius: BorderRadius.circular(8.0),
+                                  child: CachedImage(
+                                    url: widget.coverUrl?.isNotEmpty == true
+                                        ? widget.coverUrl!
+                                        : (widget.playlist['cover'] ?? ''),
+                                    width: coverWidth,
+                                    height: coverHeight,
+                                    fit: widget.isFromCollections
+                                        ? BoxFit.fitWidth
+                                        : BoxFit.cover,
+                                  ),
+                                ),
+                              ),
                             ),
-                            _buildTrackList(),
-                            const SliverToBoxAdapter(
-                              child: SizedBox(height: 32),
-                            ),
+                            const SizedBox(height: 12),
+                            _buildPlaylistHeader(compact: true),
                           ],
                         ),
                       ),
-                      const MiniPlayer(isAboveBottomBar: false),
-                    ],
-                  ),
-                ),
-              );
-            },
+                    ),
+                  ],
+                );
+              },
+            ),
           ),
-        ),
-      );
-    }
+          VerticalDivider(
+            width: 1,
+            thickness: 0.5,
+            color: Colors.white.withValues(alpha: 0.08),
+          ),
+          Expanded(
+            flex: 6,
+            child: CustomScrollView(
+              controller: _landscapeRightController,
+              physics: const BouncingScrollPhysics(),
+              slivers: [
+                const SliverToBoxAdapter(
+                  child: SizedBox(height: 8),
+                ),
+                _buildTrackList(),
+                const SliverToBoxAdapter(
+                  child: SizedBox(height: 24),
+                ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
   }
 
   Widget _buildSliverAppBar() {
@@ -933,9 +783,11 @@ class _PlaylistPageState extends State<PlaylistPage>
     );
   }
 
-  Widget _buildPlaylistHeader() {
+  Widget _buildPlaylistHeader({bool compact = false}) {
     return Container(
-      padding: const EdgeInsets.all(16),
+      padding: compact
+          ? const EdgeInsets.symmetric(horizontal: 4, vertical: 4)
+          : const EdgeInsets.all(16),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
@@ -947,8 +799,10 @@ class _PlaylistPageState extends State<PlaylistPage>
                   children: [
                     Text(
                       widget.playlist['title'] ?? '',
-                      style: _titleStyle,
-                      maxLines: 1,
+                      style: compact
+                          ? _titleStyle.copyWith(fontSize: 18)
+                          : _titleStyle,
+                      maxLines: compact ? 2 : 1,
                       overflow: TextOverflow.ellipsis,
                     ),
                     _smallDivider,
@@ -985,6 +839,7 @@ class _PlaylistPageState extends State<PlaylistPage>
             size: 20,
           ),
           onPressed: () {
+            if (_allTracks.isEmpty) return;
             if (!AudioService.to.isShuffleMode) {
               AudioService.to.toggleShuffle();
             }
@@ -1163,14 +1018,22 @@ class PlayButton extends StatelessWidget {
         color: Colors.transparent,
         child: InkWell(
           borderRadius: BorderRadius.circular(24),
-          onTap: () => AudioService.to.playPlaylist(
-            List<Map<String, dynamic>>.from(tracks),
-            initialIndex: 0,
-          ),
+          onTap: () {
+            if (tracks.isEmpty) return;
+            final audioService = AudioService.to;
+            if (audioService.isCurrentPlaylist(tracks)) {
+              audioService.togglePlayPause();
+            } else {
+              audioService.playPlaylist(
+                List<Map<String, dynamic>>.from(tracks),
+                initialIndex: 0,
+              );
+            }
+          },
           child: Obx(() => Center(
                 child: FaIcon(
                   AudioService.to.isPlaying &&
-                          AudioService.to.currentPlaylist == tracks
+                          AudioService.to.isCurrentPlaylist(tracks)
                       ? FontAwesomeIcons.pause
                       : FontAwesomeIcons.play,
                   color: Colors.white,

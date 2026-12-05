@@ -13,32 +13,42 @@ class MusicSearchController extends GetxController {
   final error = RxnString();
 
   int _page = 1;
+  int _requestSerial = 0;
   static const int _limit = 20;
 
   void search(String value) {
     final trimmed = value.trim();
     if (trimmed.isEmpty) {
-      tracks.clear();
-      keyword.value = '';
-      error.value = null;
+      clear();
       return;
     }
 
     keyword.value = trimmed;
     _page = 1;
     hasMore.value = true;
-    _fetchResults(reset: true);
+    _fetchResults(reset: true, targetPage: 1);
   }
 
   void loadMore() {
-    if (isLoadingMore.value || !hasMore.value) return;
-    _page++;
-    _fetchResults(reset: false);
+    if (isLoading.value ||
+        isLoadingMore.value ||
+        !hasMore.value ||
+        keyword.value.isEmpty) {
+      return;
+    }
+    _fetchResults(reset: false, targetPage: _page + 1);
   }
 
-  Future<void> _fetchResults({required bool reset}) async {
+  Future<void> _fetchResults({
+    required bool reset,
+    required int targetPage,
+  }) async {
+    final serial = reset ? ++_requestSerial : _requestSerial;
+    final activeKeyword = keyword.value;
+
     if (reset) {
       isLoading.value = true;
+      isLoadingMore.value = false;
     } else {
       isLoadingMore.value = true;
     }
@@ -46,23 +56,24 @@ class MusicSearchController extends GetxController {
 
     try {
       final data = await _networkService.search(
-        keyword.value,
-        page: _page,
+        activeKeyword,
+        page: targetPage,
         limit: _limit,
       );
 
-      final List<dynamic> rawTracks = data['tracks'] is List
-          ? data['tracks'] as List<dynamic>
-          : [];
-      final results = rawTracks
-          .whereType<Map<String, dynamic>>()
-          .toList();
+      // 若在请求期间用户发起了新搜索或清空，丢弃过期响应
+      if (serial != _requestSerial) return;
+
+      final List<dynamic> rawTracks =
+          data['tracks'] is List ? data['tracks'] as List<dynamic> : [];
+      final results = rawTracks.whereType<Map<String, dynamic>>().toList();
 
       if (reset) {
         tracks.value = results;
       } else {
         tracks.addAll(results);
       }
+      _page = targetPage;
 
       final pagination = data['pagination'] as Map<String, dynamic>?;
       if (pagination != null) {
@@ -72,19 +83,25 @@ class MusicSearchController extends GetxController {
         hasMore.value = false;
       }
     } catch (e) {
+      if (serial != _requestSerial) return;
       if (reset) tracks.clear();
       error.value = e is ApiException ? e.message : '搜索失败，请重试';
     } finally {
-      isLoading.value = false;
-      isLoadingMore.value = false;
+      if (serial == _requestSerial) {
+        isLoading.value = false;
+        isLoadingMore.value = false;
+      }
     }
   }
 
   void clear() {
+    _requestSerial++;
     keyword.value = '';
     tracks.clear();
     error.value = null;
     _page = 1;
     hasMore.value = true;
+    isLoading.value = false;
+    isLoadingMore.value = false;
   }
 }
